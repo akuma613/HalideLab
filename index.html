@@ -1,0 +1,526 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Halide film lab</title>
+<meta name="claude:search" content="A browser film simulator that exposes billions of virtual silver-halide crystals in three colour layers, develops them into dye clouds and scans the negative into a photo. Load an image, pick a film stock and watch grain, halation and film colour emerge, with a grain microscope and a measured characteristic curve. Dark darkroom-style interface with a large image viewer and slider controls. Similar to film emulation or analog photo filters, but done as a physical simulation.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@112,800&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:dark;--bg:#14110f;--pan:#1e1916;--line:#342b26;--ink:#f2eae2;--mute:#a99b90;--acc:#ff5a36;--r:#ff6b5e;--g:#62d68a;--b:#6f9bff}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Inter,system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3{font-family:Archivo,Inter,sans-serif;font-stretch:112%;font-weight:800;line-height:1.05;margin:0}
+h2{font-size:clamp(24px,3vw,32px)}
+button,select,input{font:inherit;color:inherit}
+:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+.wrap{max-width:1400px;margin:auto;padding:0 20px}
+small,.mute{color:var(--mute)}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+
+<style>
+header{padding:26px 0 18px;border-bottom:1px solid var(--line)}
+header .wrap{display:flex;flex-wrap:wrap;gap:12px 32px;align-items:end;justify-content:space-between}
+h1{font-size:clamp(32px,5vw,52px)}
+h1 span{color:var(--acc)}
+header p{margin:8px 0 0;max-width:62ch;color:var(--mute)}
+.count{text-align:right}
+.count b{display:block;font:800 clamp(26px,3.4vw,40px)/1 Archivo,sans-serif;font-stretch:112%;color:var(--ink)}
+</style>
+<header><div class="wrap">
+ <div><h1>Halide <span>film lab</span></h1>
+ <p>Expose billions of virtual silver-halide crystals in three colour layers, develop them into dye clouds, then scan the negative. Grain, halation and film colour come out of the physics, not a filter.</p></div>
+ <div class="count"><b id="nCryst">–</b><small id="nInfo">crystals in the frame</small></div>
+</div></header>
+
+<style>
+main.wrap{display:grid;grid-template-columns:minmax(0,1fr) 340px;gap:22px;padding-top:20px;padding-bottom:28px}
+@media(max-width:960px){main.wrap{grid-template-columns:minmax(0,1fr)}}
+.bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:10px}
+.seg{display:flex;border:1px solid var(--line);border-radius:10px;overflow:hidden}
+.seg button{background:none;border:0;padding:0 14px;min-height:40px;cursor:pointer;color:var(--mute)}
+.seg button[aria-pressed=true]{background:var(--ink);color:var(--bg);font-weight:600}
+.btn{background:var(--pan);border:1px solid var(--line);border-radius:10px;padding:0 14px;min-height:40px;cursor:pointer;display:inline-flex;align-items:center;gap:6px}
+.btn.pri{background:var(--acc);border-color:var(--acc);color:#1a0b06;font-weight:600}
+.view{position:relative;background:#0b0908;border:1px solid var(--line);border-radius:14px;min-height:320px;display:grid;place-items:center;overflow:hidden}
+.view.zoom{overflow:auto;place-items:start;max-height:78vh}
+#cv{display:block;max-width:100%;max-height:74vh;cursor:crosshair}
+.view.zoom #cv{max-width:none;max-height:none}
+.drop{position:absolute;inset:0;display:none;place-items:center;background:#ff5a36cc;color:#1a0b06;font-weight:600;font-size:20px}
+.view.over .drop{display:grid}
+.prog{height:4px;background:var(--line);border-radius:2px;margin-top:10px;overflow:hidden}
+.prog i{display:block;height:100%;width:0;background:var(--acc);transition:width .2s}
+#status{margin-top:6px;font-size:14px;color:var(--mute);min-height:1.5em}
+</style>
+<main class="wrap">
+<section aria-label="Viewer">
+ <div class="bar">
+  <div class="seg" role="group" aria-label="View">
+   <button data-mode="0" aria-pressed="true">Print</button>
+   <button data-mode="1" aria-pressed="false">Negative</button>
+   <button data-mode="2" aria-pressed="false">Latent exposure</button>
+  </div>
+  <button class="btn" id="zoomBtn" aria-pressed="false">1:1 pixels</button>
+  <span style="flex:1"></span>
+  <label class="btn pri" for="file">Load image…</label>
+  <input type="file" id="file" accept="image/*,.hdr,.tif,.tiff" hidden>
+  <button class="btn" id="sampleBtn">Sample scene</button>
+ </div>
+ <div class="view" id="view"><canvas id="cv" width="900" height="600" aria-label="Simulated film scan"></canvas><div class="drop">Drop an image to expose it</div></div>
+ <div class="prog"><i id="progBar"></i></div>
+ <div id="status">Starting…</div>
+ <small>Click the image to inspect the film under the grain microscope. Right-click the image to save it.</small>
+</section>
+
+<style>
+aside{background:var(--pan);border:1px solid var(--line);border-radius:14px;padding:16px 18px;align-self:start}
+aside h3{font-size:18px;margin:18px 0 8px}
+aside h3:first-child{margin-top:0}
+.ctl{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:0 8px;margin:6px 0 10px;font-size:14px}
+.ctl output{color:var(--mute);font-variant-numeric:tabular-nums}
+.ctl input[type=range]{grid-column:1/-1;width:100%;accent-color:var(--acc);height:28px}
+.ctl select{grid-column:1/-1;background:var(--bg);border:1px solid var(--line);border-radius:8px;min-height:40px;padding:0 8px;font-size:16px}
+.ctl .hint{grid-column:1/-1;font-size:13px;color:var(--mute)}
+</style>
+<aside aria-label="Controls">
+ <h3>Film</h3>
+ <div class="ctl"><label for="stock">Stock</label><select id="stock"></select></div>
+ <div class="ctl"><label for="format">Format</label><select id="format">
+  <option value="36">35 mm full frame (36 × 24)</option><option value="24">Half frame (24 × 18)</option><option value="17">110 (17 × 13)</option><option value="70">120, 6 × 7 (70 × 56)</option></select></div>
+ <div id="filmCtl"></div>
+ <h3>Scan</h3>
+ <div class="ctl"><label for="res">Scan size (long edge)</label><select id="res"><option>1000</option><option selected>1600</option><option>2400</option><option>3200</option></select></div>
+ <div class="ctl"><label for="spp">Scanner samples per pixel</label><select id="spp"><option>16</option><option>32</option><option selected>64</option><option>128</option><option>256</option></select><span class="hint">More samples average the dye field more faithfully and take longer.</span></div>
+ <div id="scanCtl"></div>
+ <div class="ctl"><label for="enc">Input encoding</label><select id="enc"><option value="srgb">sRGB (JPEG, PNG)</option><option value="lin">Scene-linear (HDR, linear TIFF)</option></select></div>
+ <h3>Print</h3>
+ <div id="printCtl"></div>
+</aside>
+</main>
+
+<style>
+.lab{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.4fr);gap:22px;padding-bottom:36px}
+@media(max-width:760px){.lab{grid-template-columns:minmax(0,1fr)}}
+.card{background:var(--pan);border:1px solid var(--line);border-radius:14px;padding:18px}
+.card h2{font-size:24px;margin-bottom:6px}
+.card p{margin:0 0 12px;color:var(--mute);font-size:15px}
+#micro{width:100%;max-width:400px;aspect-ratio:1;image-rendering:pixelated;border-radius:10px;background:#000;display:block}
+#hd{width:100%;height:300px;display:block}
+.keys{display:flex;gap:16px;flex-wrap:wrap;font-size:14px;color:var(--mute);margin-top:6px}
+.keys i{display:inline-block;width:14px;height:3px;vertical-align:middle;margin-right:6px}
+</style>
+<section class="wrap lab">
+ <div class="card"><h2>Grain microscope</h2><p id="microCap">Click anywhere on the image. This is the negative at 0.06 µm per pixel: every speck is the dye cloud of one developed crystal.</p><canvas id="micro" width="256" height="256"></canvas></div>
+ <div class="card"><h2>Characteristic curve</h2><p>A 15-step grey wedge exposed and scanned through the same crystals. The S-shape (toe, straight line, shoulder) is not programmed in: it comes from crystal sizes and photon counting.</p><svg id="hd" role="img" aria-label="Density versus exposure for the three dye layers"></svg>
+ <div class="keys"><span><i style="background:var(--r)"></i>Cyan dye (red-sensitive layer)</span><span><i style="background:var(--g)"></i>Magenta (green)</span><span><i style="background:var(--b)"></i>Yellow (blue)</span></div><p id="gam" style="margin-top:8px"></p></div>
+</section>
+
+<style>
+.how{border-top:1px solid var(--line);padding:36px 0 56px}
+.how h2{margin-bottom:18px}
+.steps{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:18px}
+.steps div{border-top:3px solid var(--acc);padding-top:12px}
+.steps h3{font-size:18px;margin-bottom:6px}
+.steps p{margin:0;color:var(--mute);font-size:15px}
+.how .note{margin-top:24px;max-width:80ch;color:var(--mute);font-size:15px}
+.how a{color:var(--ink)}
+</style>
+<section class="how"><div class="wrap">
+ <h2>What happens when you press the shutter</h2>
+ <div class="steps">
+  <div><h3>Light enters the emulsion</h3><p>Your image is turned into a spectrum and passed down through the blue-sensitive layer, a yellow filter, then the green and red layers. Each layer absorbs according to its own sensitivity curve. Light that survives to the film base reflects back up and re-exposes the red layer first, spread over a disc set by the base thickness: halation. An anti-halation layer absorbs it.</p></div>
+  <div><h3>Crystals catch photons</h3><p>Every layer holds a Poisson field of crystals with log-normal sizes, in a fine slow emulsion and a coarse fast one. A crystal receives a Poisson-distributed number of photons in proportion to its area and becomes developable once it holds enough of them to form a latent-image speck. Big crystals are fast; small ones need more light.</p></div>
+  <div><h3>Development makes dye</h3><p>Each developed crystal releases dye from colour couplers in a small sphere around it: cyan in the red layer, magenta in the green, yellow in the blue. Overlapping clouds add optical density (Beer–Lambert). Masking couplers tint the base orange and cancel the dyes' unwanted absorptions.</p></div>
+  <div><h3>The scanner samples the dye</h3><p>For every output pixel, a narrow-band RGB scanner averages transmitted light over a Gaussian aperture by Monte Carlo sampling. Crystals are regenerated on demand from a hash of their cell, so billions exist without being stored and each is identical every time it is looked at.</p></div>
+  <div><h3>Printing inverts it</h3><p>The scanned densities are printed onto a simulated paper curve. A grey wedge scanned through the same film sets the printer, the way a lab does: unexposed film prints black and 18% grey prints 18% grey in every channel. Everything else, including colour saturation and highlight colour, is whatever the dyes and layers produce.</p></div>
+ </div>
+ <p class="note">The crystal model follows the stochastic Boolean grain model and Monte Carlo filtering of Newson, Delon and Galerne, <a href="https://hal.science/hal-01520260/file/Film_grain_synthesis_computer_graphics_forum.pdf">“Realistic film grain rendering”</a>, extended here with photon-counting exposure, three spectral layers, halation, dye clouds and a scanner. Browsers can't decode camera RAW files: for scene-linear input, export a linear 16-bit uncompressed TIFF or a Radiance .hdr from your raw converter. With JPEGs, “highlight recovery” rebuilds some of the clipped brightness that drives halation. Stock names are invented.</p>
+</div></section>
+
+<script>
+{
+const $=id=>document.getElementById(id);
+const status=t=>$('status').textContent=t;
+
+/* ---------- controls ---------- */
+const STOCKS={
+ night:{name:'Night 800T, no anti-halation',rmS:.28,rmF:.62,rs:.32,lamS:5,lamF:.7,qs:1.6,k:4,dye:1.6,ah:0,base:125,scat:6,mask:.8},
+ portrait:{name:'Portrait 400',rmS:.24,rmF:.52,rs:.3,lamS:6,lamF:.8,qs:1.6,k:4,dye:1.5,ah:.92,base:125,scat:5,mask:.9},
+ fine:{name:'Fine 100',rmS:.17,rmF:.36,rs:.28,lamS:8,lamF:.9,qs:1.4,k:4,dye:1.45,ah:.95,base:125,scat:4,mask:.9},
+ push:{name:'Push 3200',rmS:.33,rmF:.9,rs:.38,lamS:4,lamF:.45,qs:1.8,k:3,dye:1.8,ah:.6,base:125,scat:8,mask:.7}
+};
+const CTL={
+ filmCtl:[
+  ['ev','Camera exposure',-4,4,1/3,0,v=>(v>0?'+':'')+v.toFixed(1)+' EV'],
+  ['rmS','Slow crystal radius',.1,.45,.01,.28,v=>v.toFixed(2)+' µm'],
+  ['lamS','Slow crystals per µm²',1,10,.1,5,v=>v.toFixed(1)],
+  ['rmF','Fast crystal radius',.3,1.2,.01,.62,v=>v.toFixed(2)+' µm'],
+  ['lamF','Fast crystals per µm²',.1,2,.05,.7,v=>v.toFixed(2)],
+  ['rs','Size spread (log σ)',.1,.6,.01,.32,v=>v.toFixed(2)],
+  ['k','Photons for a latent image',1,8,1,4,v=>v.toFixed(0)],
+  ['qs','Crystal sensitivity spread',0,2.2,.05,1.6,v=>v.toFixed(2)],
+  ['dye','Dye cloud / crystal size',1.1,2.5,.05,1.6,v=>v.toFixed(2)+'×'],
+  ['ah','Anti-halation layer',0,1,.01,0,v=>Math.round(v*100)+'%'],
+  ['base','Film base thickness',60,220,5,125,v=>v+' µm'],
+  ['scat','Light scatter in emulsion',0,20,.5,6,v=>v+' µm'],
+  ['mask','Coupler masking',0,1,.05,.8,v=>Math.round(v*100)+'%'],
+  ['hl','Highlight recovery (JPEG)',0,1,.05,.6,v=>Math.round(v*100)+'%']],
+ scanCtl:[['aper','Scanner lens blur',.2,1.5,.05,.5,v=>v.toFixed(2)+' px']],
+ printCtl:[
+  ['con','Print contrast',.6,1.6,.05,1,v=>v.toFixed(2)],
+  ['bri','Print brightness',-2,2,.1,0,v=>(v>0?'+':'')+v.toFixed(1)+' EV'],
+  ['warm','Colour balance',-1,1,.05,0,v=>v===0?'neutral':v>0?'warmer '+v.toFixed(2):'cooler '+(-v).toFixed(2)]]
+};
+const fmt={};
+for(const g in CTL)$(g).innerHTML=CTL[g].map(([id,l,mn,mx,st,v])=>`<div class="ctl"><label for="${id}">${l}</label><output id="${id}o"></output><input type="range" id="${id}" min="${mn}" max="${mx}" step="${st}" value="${v}"></div>`).join('');
+for(const g in CTL)for(const c of CTL[g])fmt[c[0]]=c[6];
+$('stock').innerHTML=Object.entries(STOCKS).map(([k,s])=>`<option value="${k}">${s.name}</option>`).join('');
+const val=id=>+$(id).value;
+const showOut=id=>{const o=$(id+'o');if(o)o.textContent=fmt[id](val(id))};
+Object.keys(fmt).forEach(showOut);
+
+/* ---------- WebGL ---------- */
+const cv=$('cv');
+const gl=cv.getContext('webgl2',{preserveDrawingBuffer:true,antialias:false,premultipliedAlpha:false});
+if(!gl||!gl.getExtension('EXT_color_buffer_float')){status('This simulator needs WebGL 2 with float render targets, which this browser does not offer.');throw 0}
+gl.getExtension('OES_texture_float_linear');
+gl.bindVertexArray(gl.createVertexArray());
+const VS=`#version 300 es
+void main(){vec2 p=vec2(float((gl_VertexID<<1)&2),float(gl_VertexID&2));gl_Position=vec4(p*2.-1.,0,1);}`;
+const HEAD=`#version 300 es
+precision highp float;precision highp int;precision highp sampler2D;out vec4 o;
+`;
+function sh(t,s){const x=gl.createShader(t);gl.shaderSource(x,s);gl.compileShader(x);if(!gl.getShaderParameter(x,gl.COMPILE_STATUS))throw Error(gl.getShaderInfoLog(x));return x}
+function prog(fs){const p=gl.createProgram();gl.attachShader(p,sh(gl.VERTEX_SHADER,VS));gl.attachShader(p,sh(gl.FRAGMENT_SHADER,HEAD+fs));gl.linkProgram(p);
+ if(!gl.getProgramParameter(p,gl.LINK_STATUS))throw Error(gl.getProgramInfoLog(p));
+ const u={};const n=gl.getProgramParameter(p,gl.ACTIVE_UNIFORMS);
+ for(let i=0;i<n;i++){const a=gl.getActiveUniform(p,i);const nm=a.name.replace('[0]','');u[nm]={loc:gl.getUniformLocation(p,a.name),type:a.type,size:a.size}}
+ return {p,u}}
+function U(P,o){gl.useProgram(P.p);let unit=0;
+ for(const k in o){const u=P.u[k];if(!u)continue;const v=o[k];
+  switch(u.type){
+   case gl.FLOAT:u.size>1?gl.uniform1fv(u.loc,v):gl.uniform1f(u.loc,v);break;
+   case gl.FLOAT_VEC2:gl.uniform2fv(u.loc,v);break;
+   case gl.FLOAT_VEC3:gl.uniform3fv(u.loc,v);break;
+   case gl.INT:gl.uniform1i(u.loc,v);break;
+   case gl.UNSIGNED_INT:gl.uniform1ui(u.loc,v);break;
+   case gl.FLOAT_MAT3:gl.uniformMatrix3fv(u.loc,false,v);break;
+   case gl.SAMPLER_2D:gl.activeTexture(gl.TEXTURE0+unit);gl.bindTexture(gl.TEXTURE_2D,v.t);gl.uniform1i(u.loc,unit++);break;}}}
+function tex(w,h,{f=gl.LINEAR,fmt=gl.RGBA16F,data=null}={}){
+ const t=gl.createTexture();gl.bindTexture(gl.TEXTURE_2D,t);
+ gl.texImage2D(gl.TEXTURE_2D,0,fmt,w,h,0,gl.RGBA,fmt===gl.RGBA8?gl.UNSIGNED_BYTE:gl.FLOAT,data);
+ gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,f);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,f);
+ gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);
+ const fb=gl.createFramebuffer();gl.bindFramebuffer(gl.FRAMEBUFFER,fb);gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_2D,t,0);
+ return {t,fb,w,h}}
+const del=T=>{if(T){gl.deleteTexture(T.t);gl.deleteFramebuffer(T.fb)}};
+function run(P,T,o){gl.bindFramebuffer(gl.FRAMEBUFFER,T?T.fb:null);gl.viewport(0,0,T?T.w:cv.width,T?T.h:cv.height);U(P,o);gl.drawArrays(gl.TRIANGLES,0,3)}
+
+const pExpose=prog(`uniform sampler2D uImg;uniform mat3 uM;uniform float uGain,uHl;
+void main(){vec3 c=max(texelFetch(uImg,ivec2(gl_FragCoord.xy),0).rgb,0.);
+ float m=max(c.r,max(c.g,c.b));c*=1.+uHl*pow(smoothstep(.82,1.,m),2.)*24.;
+ o=vec4(uM*c*uGain,1);}`);
+const pDown=prog(`uniform sampler2D uT;void main(){o=texture(uT,2.*gl_FragCoord.xy/vec2(textureSize(uT,0)));}`);
+const pBlur=prog(`uniform sampler2D uT;uniform vec2 uDir;uniform float uSig;
+void main(){vec2 sz=vec2(textureSize(uT,0));vec2 uv=gl_FragCoord.xy/sz;
+ if(uSig<.3){o=texture(uT,uv);return;}
+ float st=max(1.,uSig*3./40.);vec4 s=vec4(0);float ws=0.;
+ for(int i=-40;i<=40;i++){float x=float(i)*st;if(abs(x)>uSig*3.2)continue;float w=exp(-.5*x*x/(uSig*uSig));s+=w*texture(uT,uv+uDir*x/sz);ws+=w;}
+ o=s/ws;}`);
+const pComb=prog(`uniform sampler2D uE,uH1,uH2;uniform float uR;
+void main(){vec2 uv=gl_FragCoord.xy/vec2(textureSize(uE,0));
+ o=vec4(texture(uE,uv).rgb+uR*(.6*texture(uH1,uv).rgb+.4*texture(uH2,uv).rgb),1);}`);
+
+/* The heart: crystals, latent image, dye clouds, scanner */
+const pGrain=prog(`uniform sampler2D uE;uniform vec2 uFrame,uOrigin;uniform float uUmPx,uAper,uGain,uFog,uDye;
+uniform float uQs;uniform int uSpp,uK;uniform float uLam[2],uRm[2],uRs[2],uRmax[2],uCell[2];uniform vec3 uD0,uBase;uniform mat3 uM;uniform uint uSeed;
+uint pcg(uint v){uint s=v*747796405u+2891336453u;uint w=((s>>((s>>28u)+4u))^s)*277803737u;return (w>>22u)^w;}
+float u01(uint h){return float(h>>8)*(1./16777216.);}
+vec3 density(vec2 x){
+ vec3 D=vec3(0);
+ for(int sub=0;sub<2;sub++){
+  float cs=uCell[sub],reach=uDye*uRmax[sub],reach2=reach*reach,Lm=exp(-uLam[sub]*cs*cs);
+  ivec2 c0=ivec2(floor(x/cs));
+  for(int dy=-1;dy<=1;dy++)for(int dx=-1;dx<=1;dx++){
+   ivec2 c=c0+ivec2(dx,dy);vec2 lo=vec2(c)*cs;
+   vec2 dd=x-clamp(x,lo,lo+cs);if(dot(dd,dd)>reach2)continue;
+   vec3 E=textureLod(uE,(lo+.5*cs)/uFrame,0.).rgb*uGain;
+   uint cb=pcg(uint(c.x)*73856093u^pcg(uint(c.y)*19349663u^uSeed^uint(sub+1)*668265263u));
+   for(int L=0;L<3;L++){
+    uint cl=pcg(cb^uint(L+1)*374761393u);
+    int n=0;float p=1.;uint h=cl;
+    for(int i=0;i<64;i++){h=pcg(h);p*=u01(h);if(p<Lm)break;n++;}
+    float e=E[L];
+    for(int i=0;i<64;i++){if(i>=n)break;
+     uint g1=pcg(cl+uint(i)*2654435769u+1013904223u),g2=pcg(g1);
+     vec2 gp=lo+vec2(u01(g1),u01(g2))*cs;vec2 dv=x-gp;float d2=dot(dv,dv);
+     if(d2>reach2)continue;
+     uint g3=pcg(g2),g4=pcg(g3),g5=pcg(g4);
+     float rr=sqrt(-2.*log(u01(g3)+1e-7)),th=6.2831853*u01(g4);
+     float r=min(uRm[sub]*exp(uRs[sub]*rr*cos(th)),uRmax[sub]);
+     float R2=uDye*uDye*r*r;if(d2>=R2)continue;
+     float mu=e*r*r*exp(uQs*rr*sin(th)-.5*uQs*uQs),t=exp(-mu),term=t,s=t;
+     for(int k=1;k<12;k++){if(k>=uK)break;term*=mu/float(k);s+=term;}
+     float pd=uFog+(1.-uFog)*(1.-s);
+     if(u01(g5)>=pd)continue;
+     D[L]+=uD0[L]*r*sqrt(1.-d2/R2);
+    }
+   }
+  }
+ }
+ return D;}
+void main(){
+ vec2 px=floor(gl_FragCoord.xy);vec2 pc=uOrigin+(px+.5)*uUmPx;
+ uint ps=pcg(uint(px.x)*1973u^pcg(uint(px.y)*9277u^uSeed*31u));
+ int sq=int(ceil(sqrt(float(uSpp))));vec3 T=vec3(0);
+ for(int s=0;s<256;s++){if(s>=uSpp)break;
+  float a=u01(pcg(ps+uint(s)*2u)),b=u01(pcg(ps+uint(s)*2u+1u));
+  float sx=(float(s%sq)+a)/float(sq),sy=(float(s/sq)+b)/float(sq);
+  vec2 off=sqrt(-2.*log(max(sx,1e-7)))*vec2(cos(6.2831853*sy),sin(6.2831853*sy))*uAper;
+  vec3 Ds=uM*density(pc+off)+uBase;
+  T+=exp2(-3.3219281*Ds);}
+ o=vec4(T/float(uSpp),1);}`);
+
+const pDisp=prog(`uniform sampler2D uS,uE;uniform int uMode;uniform float uFlip;uniform vec2 uOut;uniform vec3 uK,uC,uBias,uBaseT;
+vec3 enc(vec3 c){c=clamp(c,0.,1.);return mix(12.92*c,1.055*pow(c,vec3(1./2.4))-.055,step(.0031308,c));}
+void main(){vec2 uv=gl_FragCoord.xy/uOut;if(uFlip>.5)uv.y=1.-uv.y;
+ vec3 T=texture(uS,uv).rgb;vec3 c;
+ if(uMode==0){vec3 D=-log(max(T,1e-6))/log(10.);vec3 lh=-D+uBias;
+  vec3 Dp=.06+2.2/(1.+exp(-uK*(lh-uC)));c=enc(pow(vec3(10.),-(Dp-.06)));}
+ else if(uMode==1){c=enc(T/max(uBaseT.r,max(uBaseT.g,uBaseT.b))*.92);}
+ else{vec3 E=texture(uE,uv).rgb;c=clamp((log2(max(E,1e-6)/.18)+7.)/14.,0.,1.);}
+ o=vec4(c,1);}`);
+
+/* ---------- spectral model (computed once per stock) ---------- */
+const WL=[];for(let l=380;l<=730;l+=5)WL.push(l);
+const gs=(l,m,w)=>Math.exp(-.5*((l-m)/w)**2), sg=x=>1/(1+Math.exp(-x));
+function basis(l){const r=sg((l-595)/14),b=sg((490-l)/14);return [r,Math.max(0,1-r-b),b]}
+function spectral(mask){
+ // emulsion absorbances, top to bottom: blue layer, yellow filter, green layer, red layer, then base
+ const aB=l=>1.3*gs(l,445,26),aY=l=>3*sg((500-l)/7),aG=l=>1.8*gs(l,550,28),aR=l=>1.2*gs(l,648,26);
+ const dir=[[0,0,0],[0,0,0],[0,0,0]],hal=[[0,0,0],[0,0,0],[0,0,0]],white=[0,0,0];
+ for(const l of WL){const bs=basis(l);
+  const tB=Math.exp(-aB(l)),tY=Math.exp(-aY(l)),tG=Math.exp(-aG(l)),tR=Math.exp(-aR(l));
+  const d=[tB*tY*tG*(1-tR),tB*tY*(1-tG),1-tB]; // red, green, blue layer: direct absorption
+  const base=tB*tY*tG*tR; // reaches the base, reflects, comes back up through red then green then blue
+  const h=[base*(1-tR),base*tR*(1-tG),base*tR*tG*tY*(1-tB)];
+  for(let L=0;L<3;L++){white[L]+=d[L];for(let c=0;c<3;c++){dir[L][c]+=d[L]*bs[c];hal[L][c]+=h[L]*bs[c]}}}
+ for(let L=0;L<3;L++)for(let c=0;c<3;c++){dir[L][c]/=white[L];hal[L][c]/=white[L]}
+ // dyes (cyan, magenta, yellow) and a narrow-band LED scanner (R, G, B)
+ const dye=[l=>gs(l,685,48)+.12*gs(l,480,50),l=>gs(l,548,38)+.16*gs(l,430,30),l=>gs(l,448,32)];
+ const scn=[l=>gs(l,665,14),l=>gs(l,540,14),l=>gs(l,455,14)];
+ const M=[[0,0,0],[0,0,0],[0,0,0]];
+ for(let c=0;c<3;c++){let n=0;for(const l of WL)n+=scn[c](l);for(let d=0;d<3;d++){let s=0;for(const l of WL)s+=scn[c](l)*dye[d](l);M[c][d]=s/n}}
+ const own=[M[0][0],M[1][1],M[2][2]];
+ for(let c=0;c<3;c++)for(let d=0;d<3;d++)M[c][d]/=own[d];
+ const base=[0,0,0];
+ for(let c=0;c<3;c++)for(let d=0;d<3;d++)if(c!==d){base[c]+=mask*M[c][d]*1.6;M[c][d]*=1-mask}
+ for(let c=0;c<3;c++)base[c]+=.12;
+ return {dir,hal,M,base}}
+const colMajor=R=>[R[0][0],R[1][0],R[2][0],R[0][1],R[1][1],R[2][1],R[0][2],R[1][2],R[2][2]];
+
+/* ---------- image input ---------- */
+let src=null; // {w,h,data:Float32 RGBA in file encoding, enc}
+let imgTex=null;
+const s2l=v=>v<=.04045?v/12.92:((v+.055)/1.055)**2.4;
+function prepare(){
+ const lin=$('enc').value==='lin';const MAX=3000;
+ let {w,h,data}=src;const f=Math.max(1,Math.ceil(Math.max(w,h)/MAX));
+ const W=Math.floor(w/f),H=Math.floor(h/f),out=new Float32Array(W*H*4);
+ const lut=new Float32Array(4096);for(let i=0;i<4096;i++)lut[i]=s2l(i/4095);
+ for(let y=0;y<H;y++)for(let x=0;x<W;x++){let r=0,g=0,b=0;
+  for(let j=0;j<f;j++)for(let i=0;i<f;i++){const o=((y*f+j)*w+x*f+i)*4;
+   if(lin){r+=data[o];g+=data[o+1];b+=data[o+2]}else{r+=lut[Math.min(4095,Math.max(0,data[o]*4095|0))];g+=lut[Math.min(4095,Math.max(0,data[o+1]*4095|0))];b+=lut[Math.min(4095,Math.max(0,data[o+2]*4095|0))]}}
+  const o=(y*W+x)*4,n=f*f;out[o]=r/n;out[o+1]=g/n;out[o+2]=b/n;out[o+3]=1}
+ del(imgTex);imgTex=tex(W,H,{data:out});imgTex.w=W;imgTex.h=H;}
+function fromCanvas(c){const d=c.getContext('2d').getImageData(0,0,c.width,c.height).data;const f=new Float32Array(d.length);for(let i=0;i<d.length;i++)f[i]=d[i]/255;return f}
+function parseHDR(buf){const b=new Uint8Array(buf);let p=0;const line=()=>{let s='';while(p<b.length&&b[p]!==10)s+=String.fromCharCode(b[p++]);p++;return s};
+ if(!line().startsWith('#?'))throw Error('not a Radiance file');while(line()!=='');
+ const m=line().match(/-Y (\d+) \+X (\d+)/);if(!m)throw Error('unsupported .hdr orientation');
+ const h=+m[1],w=+m[2],out=new Float32Array(w*h*4),sc=new Uint8Array(w*4);
+ for(let y=0;y<h;y++){
+  if(w>=8&&w<32768&&b[p]===2&&b[p+1]===2&&!(b[p+2]&128)){p+=4;for(let c=0;c<4;c++){let x=0;while(x<w){let n=b[p++];if(n>128){n-=128;const v=b[p++];while(n--)sc[(x++)*4+c]=v}else while(n--)sc[(x++)*4+c]=b[p++]}}}
+  else for(let x=0;x<w;x++){sc.set(b.subarray(p,p+4),x*4);p+=4}
+  for(let x=0;x<w;x++){const e=sc[x*4+3],f=e?2**(e-136):0,o=(y*w+x)*4;out[o]=sc[x*4]*f;out[o+1]=sc[x*4+1]*f;out[o+2]=sc[x*4+2]*f;out[o+3]=1}}
+ return {w,h,data:out,enc:'lin'}}
+function parseTIFF(buf){const v=new DataView(buf),le=v.getUint16(0)===0x4949,u16=o=>v.getUint16(o,le),u32=o=>v.getUint32(o,le);
+ if(u16(2)!==42)throw Error('only classic TIFF is supported');
+ const ifd=u32(4),n=u16(ifd),t={};
+ for(let i=0;i<n;i++){const e=ifd+2+i*12,tag=u16(e),ty=u16(e+2),cnt=u32(e+4),sz=ty===3?2:ty===4?4:1,off=cnt*sz>4?u32(e+8):e+8,a=[];
+  for(let j=0;j<Math.min(cnt,200000);j++)a.push(ty===3?u16(off+j*2):ty===4?u32(off+j*4):v.getUint8(off+j));t[tag]=a}
+ const w=t[256][0],h=t[257][0],bps=(t[258]||[8])[0],spp=(t[277]||[1])[0],sf=(t[339]||[1])[0];
+ if((t[259]||[1])[0]!==1)throw Error('only uncompressed TIFF is supported');
+ if(spp<3||(t[284]||[1])[0]!==1)throw Error('the TIFF must be interleaved RGB');
+ const by=bps/8,out=new Float32Array(w*h*4),mx=bps===16?65535:255;let px=0;
+ t[273].forEach((o,s)=>{const end=o+t[279][s];while(o+spp*by<=end&&px<w*h){for(let c=0;c<3;c++){const a=o+c*by;out[px*4+c]=bps===32&&sf===3?v.getFloat32(a,le):bps===16?u16(a)/mx:v.getUint8(a)/mx}out[px*4+3]=1;px++;o+=spp*by}});
+ return {w,h,data:out,enc:bps>=16?'lin':'srgb'}}
+async function loadFile(f){
+ try{status('Reading '+f.name+'…');const buf=await f.arrayBuffer();const nm=f.name.toLowerCase();
+  if(nm.endsWith('.hdr'))src=parseHDR(buf);
+  else if(/\.tiff?$/.test(nm))src=parseTIFF(buf);
+  else{const bm=await createImageBitmap(new Blob([buf]));const c=document.createElement('canvas');c.width=bm.width;c.height=bm.height;c.getContext('2d').drawImage(bm,0,0);src={w:c.width,h:c.height,data:fromCanvas(c),enc:'srgb'}}
+  $('enc').value=src.enc;$('hl').value=src.enc==='lin'?0:.6;showOut('hl');prepare();develop();
+ }catch(e){status('Could not read that file: '+e.message)}}
+
+/* procedural night scene, scene-linear with very bright lights */
+function sampleScene(){
+ const W=1500,H=1000;let sd=7;const rnd=()=>{sd|=0;sd=sd+0x6D2B79F5|0;let t=Math.imul(sd^sd>>>15,1|sd);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296};
+ const mk=()=>{const c=document.createElement('canvas');c.width=W;c.height=H;const x=c.getContext('2d');x.fillStyle='#000';x.fillRect(0,0,W,H);return [c,x]};
+ const [b,bx]=mk(),[e1,x1]=mk(),[e2,x2]=mk(),[e3,x3]=mk(),GY=H*.72;
+ let g=bx.createLinearGradient(0,0,0,GY);g.addColorStop(0,'#04060d');g.addColorStop(1,'#232a40');bx.fillStyle=g;bx.fillRect(0,0,W,H);
+ bx.fillStyle='#19181c';bx.fillRect(0,GY,W,H-GY);
+ [[0,190,260],[250,330,200],[540,150,330],[870,270,250],[1110,95,390]].forEach(([x,t,w],i)=>{
+  bx.fillStyle=['#121218','#17161c','#0f0f16','#19181f','#131219'][i];bx.fillRect(x,t,w,GY-t);
+  for(let y=t+28;y<GY-40;y+=44)for(let xx=x+18;xx<x+w-30;xx+=38){const r=rnd();if(r<.33){x1.fillStyle=r<.12?'#ffd39a':r<.25?'#ffad5c':'#cfe0ff';x1.fillRect(xx,y,18,24)}}});
+ x2.fillStyle='#f4efe4';x2.beginPath();x2.arc(1320,70,22,0,7);x2.fill();
+ x2.lineJoin='round';x2.lineWidth=7;x2.font='bold 96px Archivo, Arial, sans-serif';
+ x2.strokeStyle='#ff1f3d';x2.strokeText('OPEN',600,560);
+ x2.strokeStyle='#28e3ff';x2.lineWidth=6;x2.font='bold 64px Archivo, Arial, sans-serif';['H','O','T','E','L'].forEach((c,i)=>x2.strokeText(c,1015,330+i*64));
+ x2.strokeStyle='#ff9a1f';x2.lineWidth=5;x2.strokeRect(590,470,300,110);
+ x2.save();x2.globalAlpha=.22;x2.filter='blur(5px)';x2.translate(0,GY*1.55+30);x2.scale(1,-.55);x2.drawImage(e2,0,0);x2.restore();
+ for(const [x,y] of [[150,520],[470,560],[1270,500]]){
+  bx.fillStyle='#08080a';bx.fillRect(x-3,y,6,GY+60-y);
+  let rg=bx.createRadialGradient(x,GY+70,5,x,GY+70,190);rg.addColorStop(0,'#5a4a36');rg.addColorStop(1,'#19181c00');bx.fillStyle=rg;bx.fillRect(x-200,GY,400,240);
+  rg=x3.createRadialGradient(x,y,0,x,y,13);rg.addColorStop(0,'#fff6e0');rg.addColorStop(.6,'#ffe1a8');rg.addColorStop(1,'#000');x3.fillStyle=rg;x3.beginPath();x3.arc(x,y,13,0,7);x3.fill()}
+ x3.fillStyle='#ff2410';for(const x of [1150,1215]){x3.beginPath();x3.ellipse(x,GY+120,9,5,0,0,7);x3.fill()}
+ bx.fillStyle='#0d0c10';bx.fillRect(1120,GY+95,120,55);
+ const cc=['#735244','#c29682','#627a9d','#576c43','#8580b1','#67bdaa','#d67e2c','#505ba6','#c15a63','#5e3c6c','#9dbc40','#e0a32e','#383d96','#469449','#af363c','#e7c71f','#bb5695','#0885a1','#f3f3f2','#c8c8c8','#a0a0a0','#7a7a79','#555555','#343434'];
+ bx.fillStyle='#202020';bx.fillRect(60,GY+40,6*56+16,4*56+16);
+ cc.forEach((c,i)=>{bx.fillStyle=c;bx.fillRect(68+(i%6)*56,GY+48+(i/6|0)*56,50,50)});
+ const fb=fromCanvas(b),f1=fromCanvas(e1),f2=fromCanvas(e2),f3=fromCanvas(e3),out=new Float32Array(W*H*4);
+ const T=new Float32Array(256).map((_,i)=>s2l(i/255)),q=v=>T[Math.round(v*255)];
+ for(let i=0;i<out.length;i+=4){for(let c=0;c<3;c++)out[i+c]=q(fb[i+c])+4*q(f1[i+c])+18*q(f2[i+c])+150*q(f3[i+c]);out[i+3]=1}
+ src={w:W,h:H,data:out,enc:'lin'};$('enc').value='lin';$('hl').value=0;showOut('hl');prepare();develop();}
+
+/* ---------- develop ---------- */
+let gen=0,E=null,scan=null,calib=null,P=null,S=null,mode=0,micro=null,microOut=null,lastClick=null;
+const GAIN=50; // photons per µm² of crystal for unit exposure
+function params(){
+ const p={};for(const g in CTL)for(const c of CTL[g])p[c[0]]=val(c[0]);
+ p.fmt=+$('format').value;p.res=+$('res').value;p.spp=+$('spp').value;
+ const ar=imgTex.w/imgTex.h,long={36:[36,24],24:[24,18],17:[17,13],70:[70,56]}[p.fmt][0]*1000;
+ p.fw=ar>=1?long:long*ar;p.fh=ar>=1?long/ar:long;
+ p.outW=ar>=1?p.res:Math.round(p.res*ar);p.outH=ar>=1?Math.round(p.res/ar):p.res;
+ p.umOut=p.fw/p.outW;p.umIn=p.fw/imgTex.w;
+ const rmax=[p.rmS*Math.exp(2.5*p.rs),p.rmF*Math.exp(2.5*p.rs)];
+ p.u={uLam:[p.lamS,p.lamF],uRm:[p.rmS,p.rmF],uRs:[p.rs,p.rs],uRmax:rmax,uCell:rmax.map(r=>Math.max(.25,r*p.dye))};
+ // dye density per µm of crystal radius so a fully developed layer reaches about D 2.2
+ let m=0;for(let s=0;s<2;s++){let e3=0;const N=64;for(let i=0;i<N;i++){const z=Math.SQRT2*erfinv(2*(i+.5)/N-1);e3+=Math.min(p.u.uRm[s]*Math.exp(p.rs*z),rmax[s])**3}m+=p.u.uLam[s]*(2/3)*Math.PI*p.dye**2*e3/N}
+ p.d0=3/m;p.Rh=.18*(1-p.ah);
+ return p}
+function erfinv(x){const a=.147,l=Math.log(1-x*x),t=2/(Math.PI*a)+l/2;return Math.sign(x)*Math.sqrt(Math.sqrt(t*t-l/a)-t)}
+function grainU(p,extra){return Object.assign({uQs:p.qs,uGain:GAIN,uFog:.004,uDye:p.dye,uK:p.k,uD0:[p.d0,p.d0,p.d0*1.05],uM:colMajor(S.M),uBase:S.base,uSeed:1234},p.u,extra)}
+
+function blurAt(srcT,sigPx){ // downsample until the blur is small, then separable blur
+ let lvl=0,cur=srcT;const tmp=[];
+ while(sigPx/2**lvl>6&&cur.w>8&&cur.h>8){const n=tex(Math.max(1,cur.w>>1),Math.max(1,cur.h>>1));run(pDown,n,{uT:cur});tmp.push(n);cur=n;lvl++}
+ const s=sigPx/2**lvl,a=tex(cur.w,cur.h),b=tex(cur.w,cur.h);
+ run(pBlur,a,{uT:cur,uDir:[1,0],uSig:s});run(pBlur,b,{uT:a,uDir:[0,1],uSig:s});
+ tmp.forEach(del);del(a);return b}
+function expose(p){
+ const w=imgTex.w,h=imgTex.h,g=2**p.ev;
+ const d=tex(w,h),hs=tex(w,h);
+ run(pExpose,d,{uImg:imgTex,uM:colMajor(S.dir),uGain:g,uHl:p.hl});
+ run(pExpose,hs,{uImg:imgTex,uM:colMajor(S.hal),uGain:g,uHl:p.hl});
+ const sc=blurAt(d,p.scat/p.umIn),h1=blurAt(hs,p.base*.8/p.umIn),h2=blurAt(hs,p.base*2.6/p.umIn);
+ del(E);E=tex(w,h);run(pComb,E,{uE:sc,uH1:h1,uH2:h2,uR:p.Rh});
+ [d,hs,sc,h1,h2].forEach(del)}
+function calibrate(p){
+ const N=15,stops=[...Array(N)].map((_,i)=>i-7),hsum=S.hal.map(r=>r[0]+r[1]+r[2]);
+ const data=new Float32Array(N*4);stops.forEach((s,i)=>{for(let L=0;L<3;L++)data[i*4+L]=.18*2**s*(1+p.Rh*hsum[L]);data[i*4+3]=1});
+ const wt=tex(N,1,{f:gl.NEAREST,data}),PX=32,um=2,out=tex(N*PX,PX,{f:gl.NEAREST,fmt:gl.RGBA32F});
+ run(pGrain,out,grainU(p,{uE:wt,uFrame:[N*PX*um,PX*um],uOrigin:[0,0],uUmPx:um,uAper:um*.5,uSpp:16,uSeed:777}));
+ const px=new Float32Array(N*PX*PX*4);gl.readPixels(0,0,N*PX,PX,gl.RGBA,gl.FLOAT,px);del(wt);del(out);
+ const D=[[],[],[]];
+ for(let i=0;i<N;i++){const s=[0,0,0];let n=0;for(let y=6;y<PX-6;y++)for(let x=i*PX+6;x<(i+1)*PX-6;x++){const o=(y*N*PX+x)*4;for(let c=0;c<3;c++)s[c]+=px[o+c];n++}
+  for(let c=0;c<3;c++)D[c].push(-Math.log10(Math.max(1e-6,s[c]/n)))}
+ const mid=D.map(d=>d[7]),lo=D.map(d=>d[0]),gam=D.map(d=>{let a=0;for(let j=-2;j<=2;j++)a+=j*d[7+j];return Math.max(.05,a/(10*Math.log10(2)))});
+ calib={stops,D,mid,lo,gam,baseT:S.base.map(b=>10**-b)};drawCurve()}
+function display(target){
+ if(!scan||!calib)return;
+ const con=val('con'),bri=val('bri'),w=val('warm'),Dmin=.06,L=2.2,sm=(.745-Dmin)/L,k=[],c=[];
+ const lg=x=>Math.log(x/(1-x));
+ for(let ch=0;ch<3;ch++){k[ch]=con*(lg(.97)-lg(sm))/Math.max(.05,calib.mid[ch]-calib.lo[ch]);c[ch]=-calib.mid[ch]-lg(sm)/k[ch]}
+ const bias=[-bri*.30103-w*.08,-bri*.30103,-bri*.30103+w*.08];
+ const o={uE:E,uMode:target?1:mode,uK:k,uC:c,uBias:bias,uBaseT:calib.baseT};
+ if(target)run(pDisp,target,Object.assign(o,{uS:micro,uFlip:0,uOut:[target.w,target.h]}));
+ else run(pDisp,null,Object.assign(o,{uS:scan,uFlip:1,uOut:[cv.width,cv.height]}))}
+const wait=()=>new Promise(r=>setTimeout(r,0));
+async function gpuDone(){const s=gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE,0);gl.flush();
+ for(;;){const st=gl.clientWaitSync(s,0,0);if(st===gl.ALREADY_SIGNALED||st===gl.CONDITION_SATISFIED||st===gl.WAIT_FAILED)break;await new Promise(r=>setTimeout(r,3))}gl.deleteSync(s)}
+function stats(p){const n=p.fw*p.fh*(p.lamS+p.lamF)*3;
+ $('nCryst').textContent=n>=1e9?(n/1e9).toFixed(1)+' billion':(n/1e6).toFixed(0)+' million';
+ $('nInfo').textContent=`crystals on a ${(p.fw/1000).toFixed(1)} × ${(p.fh/1000).toFixed(1)} mm frame · ${p.umOut.toFixed(1)} µm per scan pixel`}
+async function develop(){
+ if(!imgTex)return;const my=++gen;const t0=performance.now();
+ S=spectral(val('mask'));P=params();stats(P);
+ status('Exposing the emulsion: spectral layers, scatter and halation…');await wait();if(my!==gen)return;
+ expose(P);calibrate(P);
+ if(!scan||scan.w!==P.outW||scan.h!==P.outH){del(scan);scan=tex(P.outW,P.outH);cv.width=P.outW;cv.height=P.outH}
+ gl.bindFramebuffer(gl.FRAMEBUFFER,scan.fb);gl.clearColor(...calib.baseT,1);gl.clear(gl.COLOR_BUFFER_BIT);
+ const U0=grainU(P,{uE:E,uFrame:[P.fw,P.fh],uOrigin:[0,0],uUmPx:P.umOut,uAper:P.aper*P.umOut,uSpp:P.spp});
+ let side=96,done=0;const total=P.outW*P.outH;
+ for(let y=0;y<P.outH;){let rowH=side;
+  for(let x=0;x<P.outW;x+=side){
+   const t=performance.now();gl.enable(gl.SCISSOR_TEST);gl.scissor(x,y,Math.min(side,P.outW-x),Math.min(rowH,P.outH-y));
+   run(pGrain,scan,U0);gl.disable(gl.SCISSOR_TEST);await gpuDone();if(my!==gen)return;
+   done+=Math.min(side,P.outW-x)*Math.min(rowH,P.outH-y);
+   const dt=performance.now()-t;if(dt>1)side=Math.round(Math.min(1024,Math.max(32,side*Math.sqrt(60/dt))));
+   const f=done/total;$('progBar').style.width=(f*100).toFixed(1)+'%';
+   status(`Developing and scanning… ${Math.round(f*100)}% · ${((performance.now()-t0)/1000).toFixed(1)} s`);
+   if(Math.random()<.35)display()}
+  y+=rowH}
+ display();$('progBar').style.width='100%';
+ status(`Done in ${((performance.now()-t0)/1000).toFixed(1)} s · ${P.outW} × ${P.outH} px · ${P.spp} samples per pixel`);
+ if(lastClick)microscope(lastClick)}
+
+/* ---------- microscope ---------- */
+function microscope(pt){
+ if(!E||!P)return;lastClick=pt;const N=256,um=.06;
+ if(!micro){micro=tex(N,N);microOut=tex(N,N,{fmt:gl.RGBA8})}
+ run(pGrain,micro,grainU(P,{uE:E,uFrame:[P.fw,P.fh],uOrigin:[pt[0]-N*um/2,pt[1]-N*um/2],uUmPx:um,uAper:um*.4,uSpp:2}));
+ display(microOut);const px=new Uint8ClampedArray(N*N*4);gl.readPixels(0,0,N,N,gl.RGBA,gl.UNSIGNED_BYTE,px);
+ $('micro').getContext('2d').putImageData(new ImageData(px,N),0,0);
+ $('microCap').textContent=`Negative at ${(pt[0]/1000).toFixed(2)} × ${(pt[1]/1000).toFixed(2)} mm, a ${(N*um).toFixed(0)} µm field (0.06 µm per pixel). Each speck is the dye cloud of one developed crystal; small dense specks are the slow emulsion, large soft ones the fast.`;
+ if(scan)display()}
+cv.addEventListener('click',e=>{if(!P)return;const r=cv.getBoundingClientRect();microscope([(e.clientX-r.left)/r.width*P.fw,(e.clientY-r.top)/r.height*P.fh])});
+
+/* ---------- characteristic curve ---------- */
+const hd=$('hd');
+function drawCurve(){
+ if(!calib)return;const W=hd.clientWidth||400,H=300,l=44,r=12,t=12,b=36,mx=3.5;
+ const X=s=>l+(s+7)/14*(W-l-r),Y=d=>t+(1-d/mx)*(H-t-b);
+ let g='';for(let d=0;d<=mx;d+=.5)g+=`<line x1="${l}" x2="${W-r}" y1="${Y(d)}" y2="${Y(d)}" stroke="#342b26"/><text x="${l-8}" y="${Y(d)+4}" text-anchor="end" fill="#a99b90" font-size="12">${d.toFixed(1)}</text>`;
+ for(let s=-6;s<=6;s+=2)g+=`<text x="${X(s)}" y="${H-14}" text-anchor="middle" fill="#a99b90" font-size="12">${s>0?'+':''}${s}</text>`;
+ g+=`<line x1="${X(0)}" x2="${X(0)}" y1="${t}" y2="${H-b}" stroke="#a99b90" stroke-dasharray="3 4"/><text x="${X(0)+6}" y="${t+12}" fill="#a99b90" font-size="12">18% grey</text>`;
+ g+=`<text x="${W-r}" y="${H-1}" text-anchor="end" fill="#a99b90" font-size="12">exposure, stops</text>`;
+ ['#ff6b5e','#62d68a','#6f9bff'].forEach((c,ch)=>g+=`<polyline fill="none" stroke="${c}" stroke-width="2.5" points="${calib.stops.map((s,i)=>X(s)+','+Y(Math.min(mx,calib.D[ch][i]))).join(' ')}"/>`);
+ hd.setAttribute('viewBox',`0 0 ${W} ${H}`);hd.innerHTML=g;
+ $('gam').textContent=`Measured contrast (gamma) at mid-grey: cyan ${calib.gam[0].toFixed(2)}, magenta ${calib.gam[1].toFixed(2)}, yellow ${calib.gam[2].toFixed(2)}. Density includes the orange-masked base.`}
+const ro=new ResizeObserver(drawCurve);ro.observe(hd);
+
+/* ---------- events ---------- */
+let tmr;const later=()=>{clearTimeout(tmr);tmr=setTimeout(develop,350)};
+document.querySelectorAll('input[type=range]').forEach(el=>el.addEventListener('input',()=>{showOut(el.id);
+ if(CTL.printCtl.some(c=>c[0]===el.id))display();else later()}));
+['format','res','spp'].forEach(id=>$(id).addEventListener('change',develop));
+$('enc').addEventListener('change',()=>{if(src){prepare();develop()}});
+$('stock').addEventListener('change',()=>{const s=STOCKS[$('stock').value];for(const k in s)if($(k)){$(k).value=s[k];showOut(k)}develop()});
+document.querySelectorAll('[data-mode]').forEach(b=>b.addEventListener('click',()=>{mode=+b.dataset.mode;document.querySelectorAll('[data-mode]').forEach(x=>x.setAttribute('aria-pressed',x===b));display()}));
+$('zoomBtn').addEventListener('click',()=>{const z=$('view').classList.toggle('zoom');$('zoomBtn').setAttribute('aria-pressed',z)});
+$('file').addEventListener('change',e=>{if(e.target.files[0])loadFile(e.target.files[0])});
+$('sampleBtn').addEventListener('click',sampleScene);
+const view=$('view');
+view.addEventListener('dragover',e=>{e.preventDefault();view.classList.add('over')});
+view.addEventListener('dragleave',()=>view.classList.remove('over'));
+view.addEventListener('drop',e=>{e.preventDefault();view.classList.remove('over');if(e.dataTransfer.files[0])loadFile(e.dataTransfer.files[0])});
+
+(document.fonts?document.fonts.ready:Promise.resolve()).then(sampleScene);
+}
+</script>
+</body>
+</html>
