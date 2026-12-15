@@ -220,21 +220,30 @@ function mkTex(w,h,ifmt,fmt,type,data,filter){
 // exposure lives in a half-float texture that is only read (sampling RGB16F is core WebGL 2 everywhere)
 const floatTex=(w,h,data,filter)=>mkTex(w,h,gl.RGB16F,gl.RGB,gl.FLOAT,data,filter);
 // a "scan": two RGBA8 targets holding a 16-bit density per channel (high byte, low byte)
+let MRT=true;
+function diag(st,w,h){let r=gl.getParameter(gl.RENDERER);const x=gl.getExtension('WEBGL_debug_renderer_info');if(x)r=gl.getParameter(x.UNMASKED_RENDERER_WEBGL)||r;
+ return `the browser rejected an 8-bit render target (status 0x${(st>>>0).toString(16)}, ${w}×${h}, ${r}, ${gl.getParameter(gl.VERSION)})`}
+function fbFor(t){const fb=gl.createFramebuffer();gl.bindFramebuffer(gl.FRAMEBUFFER,fb);gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_2D,t,0);return fb}
 function mkScan(w,h){const a=mkTex(w,h,gl.RGBA8,gl.RGBA,gl.UNSIGNED_BYTE,null,gl.NEAREST),b=mkTex(w,h,gl.RGBA8,gl.RGBA,gl.UNSIGNED_BYTE,null,gl.NEAREST);
- const fb=gl.createFramebuffer();gl.bindFramebuffer(gl.FRAMEBUFFER,fb);
- gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_2D,a,0);gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT1,gl.TEXTURE_2D,b,0);
- gl.drawBuffers([gl.COLOR_ATTACHMENT0,gl.COLOR_ATTACHMENT1]);
- if(gl.checkFramebufferStatus(gl.FRAMEBUFFER)!==gl.FRAMEBUFFER_COMPLETE)throw Error('render target not supported');
- return {a,b,fb,w,h}}
+ if(MRT&&gl.getParameter(gl.MAX_DRAW_BUFFERS)>=2){
+  const fb=gl.createFramebuffer();gl.bindFramebuffer(gl.FRAMEBUFFER,fb);
+  gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_2D,a,0);gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT1,gl.TEXTURE_2D,b,0);
+  gl.drawBuffers([gl.COLOR_ATTACHMENT0,gl.COLOR_ATTACHMENT1]);
+  if(gl.checkFramebufferStatus(gl.FRAMEBUFFER)===gl.FRAMEBUFFER_COMPLETE)return {a,b,fb,w,h};
+  gl.deleteFramebuffer(fb);MRT=false;}
+ MRT=false; // one target per pass: high bytes, then low bytes
+ const fa=fbFor(a),st=gl.checkFramebufferStatus(gl.FRAMEBUFFER),fbb=fbFor(b);
+ if(st!==gl.FRAMEBUFFER_COMPLETE||gl.checkFramebufferStatus(gl.FRAMEBUFFER)!==gl.FRAMEBUFFER_COMPLETE)throw Error(diag(st,w,h));
+ return {a,b,fa,fbb,w,h}}
 function mkRGBA8(w,h){const t=mkTex(w,h,gl.RGBA8,gl.RGBA,gl.UNSIGNED_BYTE,null,gl.NEAREST);const fb=gl.createFramebuffer();gl.bindFramebuffer(gl.FRAMEBUFFER,fb);
  gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_2D,t,0);return {t,fb,w,h}}
-function delScan(s){if(s){gl.deleteTexture(s.a);gl.deleteTexture(s.b);gl.deleteFramebuffer(s.fb)}}
+function delScan(s){if(s){gl.deleteTexture(s.a);gl.deleteTexture(s.b);for(const f of [s.fb,s.fa,s.fbb])if(f)gl.deleteFramebuffer(f)}}
 function run(P,T,o){gl.bindFramebuffer(gl.FRAMEBUFFER,T?T.fb:null);gl.viewport(0,0,T?T.w:cv.width,T?T.h:cv.height);U(P,o);gl.drawArrays(gl.TRIANGLES,0,3)}
 
 /* Crystals: shared by the exact scan and the microscope so both see the same grains */
-const CRYSTAL=`uniform sampler2D uE;uniform vec2 uFrame,uOrigin;uniform float uUmPx,uGain,uFog,uDye,uQs;uniform int uK;
+const CRYSTAL=single=>`uniform sampler2D uE;uniform vec2 uFrame,uOrigin;uniform float uUmPx,uGain,uFog,uDye,uQs;uniform int uK;
 uniform float uLam[2],uRm[2],uRs[2],uRmax[2],uCell[2];uniform vec3 uD0,uBase;uniform mat3 uM;uniform uint uSeed;
-layout(location=0) out vec4 o0;layout(location=1) out vec4 o1;
+${single?'layout(location=0) out vec4 o0;uniform int uPart;':'layout(location=0) out vec4 o0;layout(location=1) out vec4 o1;'}
 uint pcg(uint v){uint s=v*747796405u+2891336453u;uint w=((s>>((s>>28u)+4u))^s)*277803737u;return (w>>22u)^w;}
 float u01(uint h){return float(h>>8)*(1./16777216.);}
 uint cellSeed(ivec2 c,int sub){return pcg(uint(c.x)*73856093u^pcg(uint(c.y)*19349663u^uSeed^uint(sub+1)*668265263u));}
@@ -249,10 +258,10 @@ bool developed(uint g1,int sub,float e,out float r){
  float mu=e*r*r*exp(uQs*rr*sin(th)-.5*uQs*uQs),t=exp(-mu),term=t,s=t;
  for(int k=1;k<12;k++){if(k>=uK)break;term*=mu/float(k);s+=term;}
  return u01(g5)<uFog+(1.-uFog)*(1.-s);}
-void emit(vec3 D){vec3 q=floor(clamp((uM*D+uBase)/4.5,0.,1.)*65535.+.5);vec3 hi=floor(q/256.);o0=vec4(hi/255.,1);o1=vec4((q-hi*256.)/255.,1);}
+void emit(vec3 D){vec3 q=floor(clamp((uM*D+uBase)/4.5,0.,1.)*65535.+.5);vec3 hi=floor(q/256.);${single?'o0=vec4((uPart==0?hi:q-hi*256.)/255.,1);':'o0=vec4(hi/255.,1);o1=vec4((q-hi*256.)/255.,1);'}}
 `;
 // exact scan: every crystal whose centre lies inside the pixel adds its whole dye volume
-const pScan=prog(CRYSTAL+`void main(){
+const SCAN_MAIN=`void main(){
  vec2 x0=uOrigin+floor(gl_FragCoord.xy)*uUmPx,x1=x0+uUmPx;vec3 V=vec3(0);
  for(int sub=0;sub<2;sub++){
   float cs=uCell[sub],Lm=exp(-uLam[sub]*cs*cs);
@@ -268,9 +277,9 @@ const pScan=prog(CRYSTAL+`void main(){
      uint g1=gHash(cl,i);
      if(edge){vec2 gp=lo+gPos(g1)*cs;if(any(lessThan(gp,x0))||any(greaterThanEqual(gp,x1)))continue;}
      float r;if(developed(g1,sub,E[L],r))V[L]+=r*r*r;}}}}
- emit(uD0*V*(2.0943951*uDye*uDye)/(uUmPx*uUmPx));}`);
+ emit(uD0*V*(2.0943951*uDye*uDye)/(uUmPx*uUmPx));}`;
 // microscope: dye density at a point, from the spherical dye clouds themselves
-const pPoint=prog(CRYSTAL+`void main(){
+const POINT_MAIN=`void main(){
  vec2 x=uOrigin+(floor(gl_FragCoord.xy)+.5)*uUmPx;vec3 D=vec3(0);
  for(int sub=0;sub<2;sub++){
   float cs=uCell[sub],reach=uDye*uRmax[sub],reach2=reach*reach,Lm=exp(-uLam[sub]*cs*cs);
@@ -281,7 +290,11 @@ const pPoint=prog(CRYSTAL+`void main(){
    for(int L=0;L<3;L++){uint cl=pcg(cb^uint(L+1)*374761393u);int n=count(cl,Lm);
     for(int i=0;i<64;i++){if(i>=n)break;uint g1=gHash(cl,i);vec2 dv=x-(lo+gPos(g1)*cs);float d2=dot(dv,dv);if(d2>reach2)continue;
      float r;if(!developed(g1,sub,E[L],r))continue;float R2=uDye*uDye*r*r;if(d2<R2)D[L]+=uD0[L]*r*sqrt(1.-d2/R2);}}}}
- emit(D);}`);
+ emit(D);}`;
+const PROGS={},MAINS={scan:SCAN_MAIN,point:POINT_MAIN};
+const progC=k=>{const key=k+(MRT?'m':'s');return PROGS[key]||(PROGS[key]=prog(CRYSTAL(!MRT)+MAINS[k]))};
+function runC(k,T,o){if(T.fb)run(progC(k),T,o);else{run(progC(k),{fb:T.fa,w:T.w,h:T.h},Object.assign({},o,{uPart:0}));run(progC(k),{fb:T.fbb,w:T.w,h:T.h},Object.assign({},o,{uPart:1}))}}
+progC('scan');progC('point');
 // scanner lens, then print, negative or latent view
 const pDisp=prog(`uniform sampler2D uA,uB,uE;uniform int uMode;uniform float uFlip,uBlur;uniform vec2 uOut;
 uniform vec3 uKh,uKl,uMid,uBias,uLoT;uniform float uSm;out vec4 o;
@@ -449,11 +462,12 @@ function calibrate(p){
  const N=17,stops=[...Array(N)].map((_,i)=>i-8),hsum=S.hal.map(r=>r[0]+r[1]+r[2]);
  const data=new Float32Array(N*3);stops.forEach((s,i)=>{for(let L=0;L<3;L++)data[i*3+L]=.18*2**s*(1+p.Rh*hsum[L])});
  const wt=floatTex(N,1,data,gl.NEAREST),PX=6,um=24,out=mkScan(N*PX,PX);
- run(pScan,out,crystalU(p,{uE:wt,uFrame:[N*PX*um,PX*um],uOrigin:[0,0],uUmPx:um,uSeed:777}));
+ runC('scan',out,crystalU(p,{uE:wt,uFrame:[N*PX*um,PX*um],uOrigin:[0,0],uUmPx:um,uSeed:777}));
  const A=new Uint8Array(N*PX*PX*4),B=new Uint8Array(N*PX*PX*4);
- gl.readBuffer(gl.COLOR_ATTACHMENT0);gl.readPixels(0,0,N*PX,PX,gl.RGBA,gl.UNSIGNED_BYTE,A);
- gl.readBuffer(gl.COLOR_ATTACHMENT1);gl.readPixels(0,0,N*PX,PX,gl.RGBA,gl.UNSIGNED_BYTE,B);
- gl.readBuffer(gl.COLOR_ATTACHMENT0);gl.deleteTexture(wt);delScan(out);
+ if(out.fb){gl.bindFramebuffer(gl.FRAMEBUFFER,out.fb);gl.readBuffer(gl.COLOR_ATTACHMENT0);gl.readPixels(0,0,N*PX,PX,gl.RGBA,gl.UNSIGNED_BYTE,A);
+  gl.readBuffer(gl.COLOR_ATTACHMENT1);gl.readPixels(0,0,N*PX,PX,gl.RGBA,gl.UNSIGNED_BYTE,B);gl.readBuffer(gl.COLOR_ATTACHMENT0)}
+ else{gl.bindFramebuffer(gl.FRAMEBUFFER,out.fa);gl.readPixels(0,0,N*PX,PX,gl.RGBA,gl.UNSIGNED_BYTE,A);gl.bindFramebuffer(gl.FRAMEBUFFER,out.fbb);gl.readPixels(0,0,N*PX,PX,gl.RGBA,gl.UNSIGNED_BYTE,B)}
+ gl.deleteTexture(wt);delScan(out);
  const D=[[],[],[]];
  for(let i=0;i<N;i++){const s=[0,0,0];let n=0;for(let y=1;y<PX-1;y++)for(let x=i*PX+1;x<(i+1)*PX-1;x++){const o=(y*N*PX+x)*4;for(let c=0;c<3;c++)s[c]+=10**-decode(A[o+c],B[o+c]);n++}
   for(let c=0;c<3;c++)D[c].push(-Math.log10(s[c]/n))}
@@ -486,7 +500,7 @@ async function develop(){
  let side=Math.max(8,Math.min(128,Math.round(1200/P.umOut))),done=0,lastShow=0;const total=P.outW*P.outH;
  for(let y=0;y<P.outH;){const rowH=Math.min(side,P.outH-y);
   for(let x=0;x<P.outW;){const tw=Math.min(side,P.outW-x),t=performance.now();
-   gl.enable(gl.SCISSOR_TEST);gl.scissor(x,y,tw,rowH);run(pScan,scan,U0);gl.disable(gl.SCISSOR_TEST);
+   gl.enable(gl.SCISSOR_TEST);gl.scissor(x,y,tw,rowH);runC('scan',scan,U0);gl.disable(gl.SCISSOR_TEST);
    await gpuDone();if(my!==gen)return;
    done+=tw*rowH;x+=tw;
    const dt=performance.now()-t;if(dt>2)side=Math.round(Math.min(512,Math.max(8,side*Math.sqrt(50/dt))));
@@ -502,7 +516,7 @@ async function develop(){
 function microscope(pt){
  if(!E||!P||!calib)return;lastClick=pt;const N=256,um=.06;
  if(!micro){micro=mkScan(N,N);microOut=mkRGBA8(N,N)}
- run(pPoint,micro,crystalU(P,{uE:E,uFrame:[P.fw,P.fh],uOrigin:[pt[0]-N*um/2,pt[1]-N*um/2],uUmPx:um}));
+ runC('point',micro,crystalU(P,{uE:E,uFrame:[P.fw,P.fh],uOrigin:[pt[0]-N*um/2,pt[1]-N*um/2],uUmPx:um}));
  display(microOut);const px=new Uint8ClampedArray(N*N*4);gl.readPixels(0,0,N,N,gl.RGBA,gl.UNSIGNED_BYTE,px);
  $('micro').getContext('2d').putImageData(new ImageData(px,N),0,0);
  $('microCap').textContent=`Negative at ${(pt[0]/1000).toFixed(2)} × ${(pt[1]/1000).toFixed(2)} mm, a ${(N*um).toFixed(0)} µm field (0.06 µm per pixel). Each speck is the dye cloud of one developed crystal: small dense specks come from the slow emulsion, large soft ones from the fast.`}
