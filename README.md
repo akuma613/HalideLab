@@ -2,11 +2,11 @@
 
 A physical colour-negative film simulator that runs in the browser with WebGL 2.
 
-An input image is exposed onto billions of procedurally generated silver-halide crystals in three spectral layers (with halation from light reflected off the film base). The crystals catch photons, develop into dye clouds, and a simulated scanner samples the dye field into pixels. A grey wedge scanned through the same film sets up the print, the way a lab would. Grain, halation, film colour and the characteristic curve come from the simulation rather than from filters.
+An input image is exposed onto billions of procedurally generated silver-halide crystals in three spectral layers (with halation from light reflected off the film base). The crystals catch photons, develop into dye clouds, and a simulated scanner samples the dye field into pixels. Every crystal on the frame is evaluated exactly once per scan, so each pixel holds the true average dye density of its patch of film. A grey wedge scanned through the same film sets up the print, the way a lab would. Grain, halation, film colour and the characteristic curve come from the simulation rather than from filters.
 
 ## Use
 
-Open `index.html` in a browser that supports WebGL 2 with float render targets (current Chrome, Edge, Firefox, Safari). No build step and no dependencies apart from Google Fonts.
+Open `index.html` in any browser with WebGL 2 (Safari 15+, Chrome, Edge, Firefox). It uses only standard 8-bit render targets, so it does not need float render-target extensions. No build step and no dependencies apart from Google Fonts.
 
 Inputs: JPEG/PNG/WebP (sRGB), Radiance `.hdr`, and uncompressed 8/16/32-bit RGB TIFF. Browsers cannot decode camera RAW files, so for scene-linear input, export a linear 16-bit TIFF from your raw converter.
 
