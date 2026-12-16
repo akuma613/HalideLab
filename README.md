@@ -6,7 +6,7 @@ An input image is exposed onto billions of procedurally generated silver-halide 
 
 ## Use
 
-Open `index.html` in any browser with WebGL 2 (Safari 15+, Chrome, Edge, Firefox). It uses only standard 8-bit render targets, so it does not need float render-target extensions. No build step and no dependencies apart from Google Fonts.
+Open `index.html` in any modern browser. With WebGL 2 (Safari 15+, Chrome, Edge, Firefox) it renders on the GPU using only standard 8-bit render targets. Without usable WebGL 2 (for example, Chrome with hardware acceleration off) it switches automatically to a CPU renderer that runs the same crystal model across all cores in Web Workers; expect roughly a minute for a full 35 mm frame on an 8-core machine. No build step and no dependencies apart from Google Fonts.
 
 Inputs: JPEG/PNG/WebP (sRGB), Radiance `.hdr`, and uncompressed 8/16/32-bit RGB TIFF. Browsers cannot decode camera RAW files, so for scene-linear input, export a linear 16-bit TIFF from your raw converter.
 

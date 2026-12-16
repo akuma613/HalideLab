@@ -155,9 +155,10 @@ const STOCKS={
  push:{name:'Push 3200',rmS:.33,rmF:.9,rs:.38,lamS:4,lamF:.45,qs:1.8,k:3,dye:1.8,ah:.6,base:125,scat:8,mask:.7}
 };
 const P0=STOCKS.portrait;
+const evf=v=>{const r=Math.round(v*10)/10;return (r>0?'+':r<0?'−':'')+Math.abs(r).toFixed(1)+' EV'};
 const CTL={
  filmCtl:[
-  ['ev','Camera exposure',-4,4,1/3,0,v=>(v>0?'+':v<0?'−':'')+Math.abs(v).toFixed(1)+' EV'],
+  ['ev','Camera exposure',-4,4,1/3,0,v=>evf(v)],
   ['rmS','Slow crystal radius',.1,.45,.01,P0.rmS,v=>v.toFixed(2)+' µm'],
   ['lamS','Slow crystals per µm²',1,10,.1,P0.lamS,v=>v.toFixed(1)],
   ['rmF','Fast crystal radius',.3,1.2,.01,P0.rmF,v=>v.toFixed(2)+' µm'],
@@ -174,7 +175,7 @@ const CTL={
  scanCtl:[['aper','Scanner lens blur',0,1.5,.05,.45,v=>v.toFixed(2)+' px']],
  printCtl:[
   ['con','Print contrast',.7,1.8,.05,1.1,v=>v.toFixed(2)],
-  ['bri','Print brightness',-2,2,.1,0,v=>(v>0?'+':v<0?'−':'')+Math.abs(v).toFixed(1)+' EV'],
+  ['bri','Print brightness',-2,2,.1,0,v=>evf(v)],
   ['warm','Colour balance',-1,1,.05,0,v=>v===0?'neutral':v>0?'warmer '+v.toFixed(2):'cooler '+(-v).toFixed(2)]]
 };
 const fmt={};
@@ -186,11 +187,10 @@ const showOut=id=>{const o=$(id+'o');if(o)o.textContent=fmt[id](val(id))};
 Object.keys(fmt).forEach(showOut);
 
 /* ---------- WebGL 2, 8-bit render targets only ---------- */
-const cv=$('cv');
-const gl=cv.getContext('webgl2',{preserveDrawingBuffer:true,antialias:false,premultipliedAlpha:false});
-if(!gl){status('WebGL 2 is not available. In Chrome, turn on “Use graphics acceleration when available” in Settings → System; Safari needs version 15 or later.');throw 0}
-gl.bindVertexArray(gl.createVertexArray());
-gl.pixelStorei(gl.UNPACK_ALIGNMENT,1);gl.pixelStorei(gl.PACK_ALIGNMENT,1);
+let cv=$('cv'),gl=null;
+try{gl=cv.getContext('webgl2',{preserveDrawingBuffer:true,antialias:false,premultipliedAlpha:false})}catch(e){}
+let GPU=!!gl;
+if(gl){gl.bindVertexArray(gl.createVertexArray());gl.pixelStorei(gl.UNPACK_ALIGNMENT,1);gl.pixelStorei(gl.PACK_ALIGNMENT,1)}
 const VS=`#version 300 es
 void main(){vec2 p=vec2(float((gl_VertexID<<1)&2),float(gl_VertexID&2));gl_Position=vec4(p*2.-1.,0,1);}`;
 const HEAD=`#version 300 es
@@ -294,9 +294,9 @@ const POINT_MAIN=`void main(){
 const PROGS={},MAINS={scan:SCAN_MAIN,point:POINT_MAIN};
 const progC=k=>{const key=k+(MRT?'m':'s');return PROGS[key]||(PROGS[key]=prog(CRYSTAL(!MRT)+MAINS[k]))};
 function runC(k,T,o){if(T.fb)run(progC(k),T,o);else{run(progC(k),{fb:T.fa,w:T.w,h:T.h},Object.assign({},o,{uPart:0}));run(progC(k),{fb:T.fbb,w:T.w,h:T.h},Object.assign({},o,{uPart:1}))}}
-progC('scan');progC('point');
+let pDisp=null;const initGPU=()=>{progC('scan');progC('point');pDisp=prog(DISP)};
 // scanner lens, then print, negative or latent view
-const pDisp=prog(`uniform sampler2D uA,uB,uE;uniform int uMode;uniform float uFlip,uBlur;uniform vec2 uOut;
+const DISP=(`uniform sampler2D uA,uB,uE;uniform int uMode;uniform float uFlip,uBlur;uniform vec2 uOut;
 uniform vec3 uKh,uKl,uMid,uBias,uLoT;uniform float uSm;out vec4 o;
 vec3 dens(ivec2 p){p=clamp(p,ivec2(0),textureSize(uA,0)-1);vec3 h=floor(texelFetch(uA,p,0).rgb*255.+.5),l=floor(texelFetch(uB,p,0).rgb*255.+.5);return (h*256.+l)*(4.5/65535.);}
 vec3 enc(vec3 c){c=clamp(c,0.,1.);return mix(12.92*c,1.055*pow(c,vec3(1./2.4))-.055,step(.0031308,c));}
@@ -310,6 +310,7 @@ void main(){vec2 f=gl_FragCoord.xy;if(uFlip>.5)f.y=uOut.y-f.y;ivec2 p=ivec2(f);
  else if(uMode==1)c=enc(T/max(uLoT.r,max(uLoT.g,uLoT.b))*.92);
  else{vec3 E=texture(uE,f/uOut).rgb;c=clamp((log2(max(E,1e-6)/.18)+7.)/14.,0.,1.);}
  o=vec4(c,1);}`);
+if(GPU){try{initGPU()}catch(e){GPU=false;console.warn('GPU path unavailable',e)}}
 
 /* ---------- spectral model ---------- */
 const WL=[];for(let l=380;l<=730;l+=5)WL.push(l);
@@ -438,7 +439,7 @@ function expose(p){
   for(let y=0;y<h;y++)for(let x=0;x<w;x++){const i=(y*w+x)*3;for(let c=0;c<3;c++)out[i+c]=sc[i+c]+p.Rh*(.6*h1(x,y,c)+.4*h2(x,y,c))}}
  else out.set(sc);
  for(let i=0;i<out.length;i++)out[i]=Math.min(60000,out[i]);
- if(E)gl.deleteTexture(E);E=floatTex(w,h,out,gl.LINEAR);}
+ Edata=out;if(GPU){if(E)gl.deleteTexture(E);E=floatTex(w,h,out,gl.LINEAR)}}
 
 /* ---------- develop ---------- */
 let gen=0,scan=null,calib=null,P=null,S=null,mode=0,micro=null,microOut=null,lastClick=null;
@@ -459,6 +460,7 @@ function params(){
 function crystalU(p,extra){return Object.assign({uQs:p.qs,uGain:GAIN,uFog:.004,uDye:p.dye,uK:p.k,uD0:[p.d0,p.d0,p.d0*1.05],uM:colMajor(S.M),uBase:S.base,uSeed:1234},p.u,extra)}
 const decode=(h,l)=>(h*256+l)*4.5/65535;
 function calibrate(p){
+ if(!GPU)return calibFrom(wedgeCPU(p));
  const N=17,stops=[...Array(N)].map((_,i)=>i-8),hsum=S.hal.map(r=>r[0]+r[1]+r[2]);
  const data=new Float32Array(N*3);stops.forEach((s,i)=>{for(let L=0;L<3;L++)data[i*3+L]=.18*2**s*(1+p.Rh*hsum[L])});
  const wt=floatTex(N,1,data,gl.NEAREST),PX=6,um=24,out=mkScan(N*PX,PX);
@@ -471,14 +473,18 @@ function calibrate(p){
  const D=[[],[],[]];
  for(let i=0;i<N;i++){const s=[0,0,0];let n=0;for(let y=1;y<PX-1;y++)for(let x=i*PX+1;x<(i+1)*PX-1;x++){const o=(y*N*PX+x)*4;for(let c=0;c<3;c++)s[c]+=10**-decode(A[o+c],B[o+c]);n++}
   for(let c=0;c<3;c++)D[c].push(-Math.log10(s[c]/n))}
+ calibFrom(D)}
+function calibFrom(D){const stops=[...Array(17)].map((_,i)=>i-8);
  const mid=D.map(d=>d[8]),lo=D.map(d=>d[0]),gam=D.map(d=>{let a=0;for(let j=-2;j<=2;j++)a+=j*d[8+j];return Math.max(.05,a/(10*Math.log10(2)))});
  calib={stops,D,mid,lo,gam,loT:lo.map(v=>10**-v)};drawCurve()}
-function display(target){
- if(!calib)return;
+function printParams(){
  const con=val('con'),bri=val('bri'),w=val('warm'),L=2.2,sm=(.745-.06)/L,lg=x=>Math.log(x/(1-x)),kh=[],kl=[];
  for(let c=0;c<3;c++){kh[c]=(con/calib.gam[c])/(L*sm*(1-sm));kl[c]=Math.max(kh[c],(lg(.8)-lg(sm))/Math.max(.05,calib.mid[c]-calib.lo[c]))}
- const bias=[-bri*.30103-w*.06,-bri*.30103,-bri*.30103+w*.06];
- const o={uE:E,uKh:kh,uKl:kl,uMid:calib.mid,uBias:bias,uLoT:calib.loT,uSm:sm};
+ return {kh,kl,sm,bias:[-bri*.30103-w*.06,-bri*.30103,-bri*.30103+w*.06]}}
+function display(target){
+ if(!calib)return;
+ if(!GPU)return displayCPU();
+ const pp=printParams(),o={uE:E,uKh:pp.kh,uKl:pp.kl,uMid:calib.mid,uBias:pp.bias,uLoT:calib.loT,uSm:pp.sm};
  if(target)run(pDisp,target,Object.assign(o,{uA:micro.a,uB:micro.b,uMode:1,uFlip:0,uBlur:0,uOut:[target.w,target.h]}));
  else if(scan)run(pDisp,null,Object.assign(o,{uA:scan.a,uB:scan.b,uMode:mode,uFlip:1,uBlur:val('aper'),uOut:[cv.width,cv.height]}))}
 const wait=()=>new Promise(r=>setTimeout(r,0));
@@ -493,8 +499,10 @@ async function develop(){
  if(!lin)return;const my=++gen;const t0=performance.now();
  S=spectral(val('mask'));P=params();stats(P);$('progBar').style.width='0%';
  status('Exposing the emulsion: spectral layers, scatter and halation…');await wait();if(my!==gen)return;
- try{expose(P);calibrate(P)}catch(e){status('Rendering failed: '+e.message);return}
- if(!scan||scan.w!==P.outW||scan.h!==P.outH){delScan(scan);scan=mkScan(P.outW,P.outH);cv.width=P.outW;cv.height=P.outH}
+ try{expose(P);calibrate(P);
+  if(GPU&&(!scan||scan.w!==P.outW||scan.h!==P.outH)){delScan(scan);scan=mkScan(P.outW,P.outH);cv.width=P.outW;cv.height=P.outH}}
+ catch(e){if(GPU){console.warn(e);GPU=false;swapCanvas();return develop()}status('Rendering failed: '+e.message);return}
+ if(!GPU)return developCPU(my,t0);
  gl.bindFramebuffer(gl.FRAMEBUFFER,scan.fb);gl.clearColor(0,0,0,1);gl.clear(gl.COLOR_BUFFER_BIT);
  const U0=crystalU(P,{uE:E,uFrame:[P.fw,P.fh],uOrigin:[0,0],uUmPx:P.umOut});
  let side=Math.max(8,Math.min(128,Math.round(1200/P.umOut))),done=0,lastShow=0;const total=P.outW*P.outH;
@@ -514,13 +522,139 @@ async function develop(){
 
 /* ---------- microscope ---------- */
 function microscope(pt){
+ if(!GPU)return microCPU(pt);
  if(!E||!P||!calib)return;lastClick=pt;const N=256,um=.06;
  if(!micro){micro=mkScan(N,N);microOut=mkRGBA8(N,N)}
  runC('point',micro,crystalU(P,{uE:E,uFrame:[P.fw,P.fh],uOrigin:[pt[0]-N*um/2,pt[1]-N*um/2],uUmPx:um}));
  display(microOut);const px=new Uint8ClampedArray(N*N*4);gl.readPixels(0,0,N,N,gl.RGBA,gl.UNSIGNED_BYTE,px);
  $('micro').getContext('2d').putImageData(new ImageData(px,N),0,0);
  $('microCap').textContent=`Negative at ${(pt[0]/1000).toFixed(2)} × ${(pt[1]/1000).toFixed(2)} mm, a ${(N*um).toFixed(0)} µm field (0.06 µm per pixel). Each speck is the dye cloud of one developed crystal: small dense specks come from the slow emulsion, large soft ones from the fast.`}
-cv.addEventListener('click',e=>{if(!P)return;const r=cv.getBoundingClientRect();microscope([(e.clientX-r.left)/r.width*P.fw,(e.clientY-r.top)/r.height*P.fh])});
+function bindCv(){cv.addEventListener('click',e=>{if(!P)return;const r=cv.getBoundingClientRect();microscope([(e.clientX-r.left)/r.width*P.fw,(e.clientY-r.top)/r.height*P.fh])})}
+bindCv();
+function swapCanvas(){const n=document.createElement('canvas');n.id='cv';n.width=cv.width;n.height=cv.height;n.setAttribute('aria-label','Simulated film scan');cv.replaceWith(n);cv=n;bindCv()}
+const micCap=(pt,N,um)=>$('microCap').textContent=`Negative at ${(pt[0]/1000).toFixed(2)} × ${(pt[1]/1000).toFixed(2)} mm, a ${(N*um).toFixed(0)} µm field (0.06 µm per pixel). Each speck is the dye cloud of one developed crystal: small dense specks come from the slow emulsion, large soft ones from the fast.`;
+
+/* ---------- CPU engine: same crystal model, for browsers without usable WebGL 2 ---------- */
+function pcg(v){v=(Math.imul(v,747796405)+2891336453)>>>0;const w=Math.imul(((v>>>((v>>>28)+4))^v)>>>0,277803737)>>>0;return((w>>>22)^w)>>>0}
+function ninv(p){const a=[-39.69683028665376,220.9460984245205,-275.9285104469687,138.357751867269,-30.66479806614716,2.506628277459239],b=[-54.47609879822406,161.5858368580409,-155.6989798598866,66.80131188771972,-13.28068155288572],c=[-.007784894002430293,-.3223964580411365,-2.400758277161838,-2.549732539343734,4.374664141464968,2.938163982698783],d=[.007784695709041462,.3224671290700398,2.445134137142996,3.754408661907416];
+ let q,r;if(p<.02425){q=Math.sqrt(-2*Math.log(p));return(((((c[0]*q+c[1])*q+c[2])*q+c[3])*q+c[4])*q+c[5])/((((d[0]*q+d[1])*q+d[2])*q+d[3])*q+1)}
+ if(p>1-.02425){q=Math.sqrt(-2*Math.log(1-p));return-(((((c[0]*q+c[1])*q+c[2])*q+c[3])*q+c[4])*q+c[5])/((((d[0]*q+d[1])*q+d[2])*q+d[3])*q+1)}
+ q=p-.5;r=q*q;return(((((a[0]*r+a[1])*r+a[2])*r+a[3])*r+a[4])*r+a[5])*q/(((((b[0]*r+b[1])*r+b[2])*r+b[3])*r+b[4])*r+1)}
+// lookup tables: crystal size and sensitivity quantiles, and P(at least k photons) against log mean photon count
+function tables(c){const NZ=4096,NL=4096,L0=-16,L1=10,t={NL,L0,ls:NL/(L1-L0),r3:[],lr2:[],r:[],lq:new Float32Array(NZ),pd:new Float32Array(NL)};
+ for(let s=0;s<2;s++){const r3=new Float32Array(NZ),lr2=new Float32Array(NZ),rr=new Float32Array(NZ);
+  for(let j=0;j<NZ;j++){const r=Math.min(c.rm[s]*Math.exp(c.rs*ninv((j+.5)/NZ)),c.rmax[s]);rr[j]=r;r3[j]=r*r*r;lr2[j]=2*Math.log(r)}
+  t.r3.push(r3);t.lr2.push(lr2);t.r.push(rr)}
+ for(let j=0;j<NZ;j++)t.lq[j]=c.qs*ninv((j+.5)/NZ)-.5*c.qs*c.qs;
+ for(let i=0;i<NL;i++){const mu=Math.exp(L0+(i+.5)/t.ls);let term=Math.exp(-mu),s=term;for(let j=1;j<c.k;j++){term*=mu/j;s+=term}t.pd[i]=c.fog+(1-c.fog)*(1-s)}
+ return t}
+function sampleE(ex,ew,eh,ey0,umIn,x,y,o){let fx=x/umIn-.5,fy=y/umIn-.5-ey0;fx=fx<0?0:fx>ew-1?ew-1:fx;fy=fy<0?0:fy>eh-1?eh-1:fy;
+ const x0=fx|0,y0=fy|0,x1=x0+1<ew?x0+1:x0,y1=y0+1<eh?y0+1:y0,tx=fx-x0,ty=fy-y0;
+ for(let c=0;c<3;c++){const a=ex[(y0*ew+x0)*3+c],b=ex[(y0*ew+x1)*3+c],d=ex[(y1*ew+x0)*3+c],e=ex[(y1*ew+x1)*3+c],top=a+(b-a)*tx;o[c]=top+(d+(e-d)*tx-top)*ty}}
+// every crystal centred in output rows y0..y1 adds its dye volume to its pixel; returns scanner densities
+function densityBand(c,t,ex,ew,eh,ey0,y0,y1){
+ const W=c.outW,H=y1-y0,acc=new Float32Array(W*H*3),um=c.umOut,fy0=y0*um,fy1=y1*um,E=[0,0,0];
+ for(let sub=0;sub<2;sub++){
+  const cs=c.cell[sub],Lm=Math.exp(-c.lam[sub]*cs*cs),r3=t.r3[sub],lr2=t.lr2[sub],lq=t.lq,pd=t.pd,L0=t.L0,ls=t.ls,NL1=t.NL-1;
+  const cy0=Math.floor(fy0/cs),cy1=Math.floor((fy1-1e-6)/cs),nx=Math.ceil(c.fw/cs);
+  for(let cy=cy0;cy<=cy1;cy++){const ly=cy*cs,ys=(Math.imul(cy,19349663)^c.seed^Math.imul(sub+1,668265263))>>>0,hy=pcg(ys);
+   for(let cx=0;cx<nx;cx++){const lx=cx*cs;
+    sampleE(ex,ew,eh,ey0,c.umIn,lx+.5*cs,ly+.5*cs,E);
+    const cb=pcg((Math.imul(cx,73856093)^hy)>>>0);
+    for(let L=0;L<3;L++){
+     const le=Math.log(E[L]>1e-12?E[L]:1e-12)+c.lg,cl=pcg((cb^Math.imul(L+1,374761393))>>>0);
+     let n=0,p=1,h=cl;for(let i=0;i<64;i++){h=pcg(h);p*=(h>>>8)/16777216;if(p<Lm)break;n++}
+     for(let i=0;i<n;i++){
+      const g1=pcg((cl+Math.imul(i,-1640531527)+1013904223)>>>0),g2=pcg(g1);
+      const gy=ly+(g2>>>8)/16777216*cs;if(gy<fy0||gy>=fy1)continue;
+      const gx=lx+(g1>>>8)/16777216*cs;if(gx>=c.fw)continue;
+      const g3=pcg(g2),g4=pcg(g3),g5=pcg(g4),zi=g3>>>20;
+      let k=((le+lr2[zi]+lq[g4>>>20]-L0)*ls)|0;k=k<0?0:k>NL1?NL1:k;
+      if((g5>>>8)/16777216<pd[k]){const px=(gx/um)|0,py=((gy-fy0)/um)|0;if(px<W&&py<H)acc[(py*W+px)*3+L]+=r3[zi]}}}}}}
+ const out=new Float32Array(W*H*3),M=c.M,b=c.base,f=c.vol;
+ for(let i=0;i<W*H;i++){const d0=acc[i*3]*f[0],d1=acc[i*3+1]*f[1],d2=acc[i*3+2]*f[2];
+  for(let ch=0;ch<3;ch++)out[i*3+ch]=M[ch*3]*d0+M[ch*3+1]*d1+M[ch*3+2]*d2+b[ch]}
+ return out}
+// dye density at a point, from the spherical dye clouds (microscope)
+function pointD(c,t,ex,ew,eh,x,y,o){o[0]=o[1]=o[2]=0;const E=[0,0,0];
+ for(let sub=0;sub<2;sub++){
+  const cs=c.cell[sub],reach=c.dye*c.rmax[sub],re2=reach*reach,Lm=Math.exp(-c.lam[sub]*cs*cs),rr=t.r[sub],lr2=t.lr2[sub];
+  const c0x=Math.floor(x/cs),c0y=Math.floor(y/cs);
+  for(let cy=c0y-1;cy<=c0y+1;cy++)for(let cx=c0x-1;cx<=c0x+1;cx++){
+   const lx=cx*cs,ly=cy*cs,qx=x<lx?lx:x>lx+cs?lx+cs:x,qy=y<ly?ly:y>ly+cs?ly+cs:y;if((x-qx)**2+(y-qy)**2>re2)continue;
+   sampleE(ex,ew,eh,0,c.umIn,lx+.5*cs,ly+.5*cs,E);
+   const cb=pcg((Math.imul(cx,73856093)^pcg((Math.imul(cy,19349663)^c.seed^Math.imul(sub+1,668265263))>>>0))>>>0);
+   for(let L=0;L<3;L++){const le=Math.log(E[L]>1e-12?E[L]:1e-12)+c.lg,cl=pcg((cb^Math.imul(L+1,374761393))>>>0);
+    let n=0,p=1,h=cl;for(let i=0;i<64;i++){h=pcg(h);p*=(h>>>8)/16777216;if(p<Lm)break;n++}
+    for(let i=0;i<n;i++){const g1=pcg((cl+Math.imul(i,-1640531527)+1013904223)>>>0),g2=pcg(g1);
+     const dx=x-(lx+(g1>>>8)/16777216*cs),dy=y-(ly+(g2>>>8)/16777216*cs),d2=dx*dx+dy*dy;if(d2>re2)continue;
+     const g3=pcg(g2),g4=pcg(g3),g5=pcg(g4),zi=g3>>>20;
+     let k=((le+lr2[zi]+t.lq[g4>>>20]-t.L0)*t.ls)|0;k=k<0?0:k>t.NL-1?t.NL-1:k;
+     if((g5>>>8)/16777216>=t.pd[k])continue;
+     const r=rr[zi],R2=c.dye*c.dye*r*r;if(d2<R2)o[L]+=c.d0[L]*r*Math.sqrt(1-d2/R2)}}}}}
+function cpuCfg(p,um){um=um||p.umOut;return {outW:p.outW,umOut:um,umIn:p.umIn,fw:p.fw,fh:p.fh,lam:[p.lamS,p.lamF],cell:p.u.uCell,rm:[p.rmS,p.rmF],rs:p.rs,rmax:p.u.uRmax,qs:p.qs,k:p.k,fog:.004,lg:Math.log(GAIN),seed:1234,dye:p.dye,
+ d0:[p.d0,p.d0,p.d0*1.05],vol:[p.d0,p.d0,p.d0*1.05].map(d=>d*2.0943951*p.dye**2/um**2),M:S.M.flat(),base:S.base}}
+function wedgeCPU(p){
+ const N=17,PX=6,um=24,W=N*PX,hsum=S.hal.map(r=>r[0]+r[1]+r[2]),ex=new Float32Array(W*PX*3);
+ for(let y=0;y<PX;y++)for(let x=0;x<W;x++)for(let L=0;L<3;L++)ex[(y*W+x)*3+L]=.18*2**((x/PX|0)-8)*(1+p.Rh*hsum[L]);
+ const c=Object.assign(cpuCfg(p,um),{outW:W,umIn:um,fw:W*um,fh:PX*um,seed:777});
+ const Ds=densityBand(c,tables(c),ex,W,PX,0,0,PX),D=[[],[],[]];
+ for(let i=0;i<N;i++){const s=[0,0,0];let n=0;for(let y=1;y<PX-1;y++)for(let x=i*PX+1;x<(i+1)*PX-1;x++){for(let ch=0;ch<3;ch++)s[ch]+=10**-Ds[(y*W+x)*3+ch];n++}
+  for(let ch=0;ch<3;ch++)D[ch].push(-Math.log10(s[ch]/n))}
+ return D}
+let pool=[],wURL=null,Dsc=null;
+function workerURL(){if(!wURL){const src=[pcg,ninv,tables,sampleE,densityBand].map(f=>f.toString()).join('\n')+
+ '\nlet C,T;onmessage=e=>{const m=e.data;if(m.c){C=m.c;T=tables(C);return}const D=densityBand(C,T,m.ex,m.ew,m.eh,m.ey0,m.y0,m.y1);postMessage({y0:m.y0,y1:m.y1,D},[D.buffer])}';
+ wURL=URL.createObjectURL(new Blob([src],{type:'text/javascript'}))}return wURL}
+async function developCPU(my,t0){
+ const p=P,c=cpuCfg(p),W=p.outW,H=p.outH;
+ if(cv.width!==W||cv.height!==H){cv.width=W;cv.height=H}
+ Dsc=new Float32Array(W*H*3);for(let i=0;i<W*H*3;i++)Dsc[i]=calib.lo[i%3];
+ pool.forEach(w=>w.terminate());pool=[];
+ const cores=Math.max(1,Math.min(16,navigator.hardwareConcurrency||4));
+ try{for(let i=0;i<cores;i++){const w=new Worker(workerURL());w.postMessage({c});pool.push(w)}}catch(e){pool.forEach(w=>w.terminate());pool=[]}
+ const perRow=p.fw*p.umOut*(p.lamS+p.lamF)*3,band=Math.max(1,Math.min(64,Math.round(1.5e7/perRow))),total=p.fw*p.fh*(p.lamS+p.lamF)*3;
+ let next=0,done=0,lastShow=0;
+ const slice=(y0,y1)=>{const a=Math.max(0,Math.floor(y0*p.umOut/p.umIn-1)),b=Math.min(lin.h,Math.ceil(y1*p.umOut/p.umIn+2));return {ex:Edata.slice(a*lin.w*3,b*lin.w*3),ew:lin.w,eh:b-a,ey0:a}};
+ const tick=()=>{const f=done/H;$('progBar').style.width=(f*100).toFixed(1)+'%';
+  status(`Developing on the CPU (WebGL 2 unavailable) · ${pool.length||1} ${pool.length>1?'cores':'core'} · ${Math.round(f*100)}% · ${big(f*total)} crystals so far · ${((performance.now()-t0)/1000).toFixed(0)} s`);
+  if(performance.now()-lastShow>1500){displayCPU();lastShow=performance.now()}};
+ try{
+  if(pool.length){
+   await new Promise((res,rej)=>{
+    const give=w=>{if(my!==gen)return res();if(next>=H)return;const y0=next,y1=Math.min(H,y0+band);next=y1;const s=slice(y0,y1);w.postMessage(Object.assign(s,{y0,y1}),[s.ex.buffer])};
+    pool.forEach(w=>{w.onmessage=e=>{if(my!==gen)return res();const m=e.data;Dsc.set(m.D,m.y0*W*3);done+=m.y1-m.y0;tick();if(done>=H)res();else give(w)};
+     w.onerror=ev=>{ev.preventDefault();rej(new Error(ev.message||'worker failed'))};give(w)})})}
+  else{const t=tables(c);for(let y0=0;y0<H;y0+=band){const y1=Math.min(H,y0+band),s=slice(y0,y1);Dsc.set(densityBand(c,t,s.ex,s.ew,s.eh,s.ey0,y0,y1),y0*W*3);done=y1;tick();await wait();if(my!==gen)return}}
+ }catch(e){status('Rendering failed: '+e.message);return}
+ if(my!==gen)return;pool.forEach(w=>w.terminate());pool=[];
+ displayCPU();$('progBar').style.width='100%';
+ status(`Done in ${((performance.now()-t0)/1000).toFixed(1)} s on the CPU · ${W} × ${H} px scan`);
+ if(lastClick)microCPU(lastClick)}
+const ENC=new Uint8ClampedArray(4097);for(let i=0;i<=4096;i++){const v=i/4096;ENC[i]=Math.round(255*(v<=.0031308?12.92*v:1.055*v**(1/2.4)-.055))}
+const enc8=v=>ENC[v<=0?0:v>=1?4096:(v*4096+.5)|0];
+function displayCPU(){
+ if(!Dsc||!calib)return;const W=cv.width,H=cv.height,N=W*H;if(Dsc.length!==N*3)return;
+ const ctx=cv.getContext('2d'),img=ctx.createImageData(W,H),d=img.data;
+ if(mode===2){for(let y=0;y<H;y++)for(let x=0;x<W;x++){const ix=Math.min(lin.w-1,(x*P.umOut/P.umIn)|0),iy=Math.min(lin.h-1,(y*P.umOut/P.umIn)|0),o=(y*W+x)*4;
+   for(let c=0;c<3;c++){const e=Edata[(iy*lin.w+ix)*3+c];d[o+c]=255*Math.min(1,Math.max(0,(Math.log2(Math.max(e,1e-6)/.18)+7)/14))}d[o+3]=255}
+  ctx.putImageData(img,0,0);return}
+ let T=new Float32Array(N*3);for(let i=0;i<N*3;i++)T[i]=Math.pow(10,-Dsc[i]);
+ const sg=val('aper');if(sg>=.05){const k=[-2,-1,0,1,2].map(i=>Math.exp(-.5*i*i/(sg*sg))),ks=k.reduce((a,b)=>a+b);for(let i=0;i<5;i++)k[i]/=ks;
+  const t2=new Float32Array(N*3);
+  for(let y=0;y<H;y++)for(let x=0;x<W;x++)for(let c=0;c<3;c++){let s=0;for(let j=-2;j<=2;j++){const xx=x+j<0?0:x+j>=W?W-1:x+j;s+=k[j+2]*T[(y*W+xx)*3+c]}t2[(y*W+x)*3+c]=s}
+  for(let y=0;y<H;y++)for(let x=0;x<W;x++)for(let c=0;c<3;c++){let s=0;for(let j=-2;j<=2;j++){const yy=y+j<0?0:y+j>=H?H-1:y+j;s+=k[j+2]*t2[(yy*W+x)*3+c]}T[(y*W+x)*3+c]=s}}
+ if(mode===1){const m=Math.max(...calib.loT);for(let i=0;i<N;i++){for(let c=0;c<3;c++)d[i*4+c]=enc8(T[i*3+c]/m*.92);d[i*4+3]=255}}
+ else{const pp=printParams(),ls=Math.log(pp.sm/(1-pp.sm));
+  for(let i=0;i<N;i++){for(let c=0;c<3;c++){const x=calib.mid[c]+Math.log10(Math.max(T[i*3+c],1e-6))+pp.bias[c],t=Math.min(1,Math.max(0,(x+.08)/.16)),k=pp.kh[c]+(pp.kl[c]-pp.kh[c])*t*t*(3-2*t);
+    const Dp=.06+2.2/(1+Math.exp(-(ls+k*x)));d[i*4+c]=enc8(Math.pow(10,-(Dp-.06)))}d[i*4+3]=255}}
+ ctx.putImageData(img,0,0)}
+function microCPU(pt){
+ if(!Edata||!P||!calib)return;lastClick=pt;const N=256,um=.06,c=cpuCfg(P),t=tables(c),o=[0,0,0],m=Math.max(...calib.loT),M=c.M,b=c.base;
+ const img=new ImageData(N,N),d=img.data;
+ for(let y=0;y<N;y++)for(let x=0;x<N;x++){pointD(c,t,Edata,lin.w,lin.h,pt[0]-N*um/2+(x+.5)*um,pt[1]-N*um/2+(y+.5)*um,o);
+  const q=(y*N+x)*4;for(let ch=0;ch<3;ch++)d[q+ch]=enc8(10**-(M[ch*3]*o[0]+M[ch*3+1]*o[1]+M[ch*3+2]*o[2]+b[ch])/m*.92);d[q+3]=255}
+ $('micro').getContext('2d').putImageData(img,0,0);micCap(pt,N,um)}
 
 /* ---------- characteristic curve ---------- */
 const hd=$('hd');
