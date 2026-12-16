@@ -16,4 +16,4 @@ Settings → Pages → Build and deployment → Source: "Deploy from a branch", 
 
 ## Background
 
-The crystal model builds on the stochastic Boolean grain model and Monte Carlo filtering of Newson, Delon and Galerne, "Realistic film grain rendering" (Computer Graphics Forum, 2017), extended with photon-counting exposure, three spectral layers, halation, dye clouds and a scanner. Film stock names are invented.
+The crystal model builds on the stochastic Boolean grain model and Monte Carlo filtering of Newson, Delon and Galerne, "Realistic film grain rendering" (Computer Graphics Forum, 2017), extended with photon-counting exposure, three spectral layers, halation, dye clouds and a scanner. Presets emulate Kodak Portra 160/400/800, Gold 200, UltraMax 400, Ektar 100, Tri-X 400, Fujifilm Pro 400H, Superia 400, C200, CineStill 800T/50D and Ilford HP5 Plus from each stock's published character; they are not measured from the real films.

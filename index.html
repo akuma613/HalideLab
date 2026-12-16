@@ -150,11 +150,11 @@ aside h3:first-child{margin-top:0}
  <div class="steps">
   <div><h3>Light enters the emulsion</h3><p>Your image is turned into a spectrum and passed down through the blue-sensitive layer, a yellow filter, then the green and red layers. Each layer absorbs according to its own sensitivity curve. Light that survives to the base hits its back surface. Beyond the critical angle (about 42°) it is totally reflected, and light at angle θ lands back 2·t·tan θ away, so each bright point returns as a red-orange ring that starts about 0.22 mm out and fades. It re-exposes the red layer first. An anti-halation backing absorbs it: about 60% of that light comes back without one, 5% with a 92% backing.</p></div>
   <div><h3>Crystals catch photons</h3><p>Every layer holds a Poisson field of crystals with log-normal sizes, in a fine slow emulsion and a coarse fast one. A crystal receives a Poisson-distributed number of photons in proportion to its area and becomes developable once it holds enough of them to form a latent-image speck. Big crystals are fast; small ones need more light.</p></div>
-  <div><h3>Development makes dye</h3><p>Each developed crystal releases dye from colour couplers in a small sphere around it: cyan in the red layer, magenta in the green, yellow in the blue. Overlapping clouds add optical density (Beer–Lambert). Masking couplers tint the base orange and cancel the dyes' unwanted absorptions.</p></div>
+  <div><h3>Development makes dye</h3><p>Each developed crystal releases dye from colour couplers in a small sphere around it: cyan in the red layer, magenta in the green, yellow in the blue. Big crystals run short of nearby coupler, so dye grows with r<sup>1.5</sup> rather than with silver volume, which keeps fast-emulsion grain fine. Overlapping clouds add optical density (Beer–Lambert). Masking couplers tint the base orange and cancel the dyes' unwanted absorptions, and interlayer effects set each stock's saturation.</p></div>
   <div><h3>The scanner samples the dye</h3><p>Every crystal on the frame is visited exactly once. The dye of each developed crystal is added to the scan pixel it sits in, so each pixel holds the true average dye density of its patch of film, with no random sampling noise. A narrow-band RGB scanner reads that density through a slightly soft lens. Crystals are regenerated on demand from a hash of their cell, so billions exist without being stored and each is identical every time it is looked at.</p></div>
-  <div><h3>Printing inverts it</h3><p>The scanned densities are printed onto a simulated paper with a toe and shoulder. A grey wedge scanned through the same film sets the printer, the way a lab does: 18% grey prints as 18% grey in every channel, contrast follows the film's measured gamma, and clear film prints close to paper black. Colour saturation, highlight roll-off and shadow colour are whatever the dyes and layers produce.</p></div>
+  <div><h3>Printing inverts it</h3><p>Before exposure, a 3×3 correction is fitted so that a 24-patch colour checker passes through this film, scanner and paper with its hues intact; each stock's colour bias is then added on top. The scanned densities are printed onto a simulated paper with a toe and shoulder. A grey wedge scanned through the same film sets the printer, the way a lab does: 18% grey prints as 18% grey in every channel, contrast follows the film's measured gamma, and clear film prints close to paper black. Colour saturation, highlight roll-off and shadow colour are whatever the dyes and layers produce.</p></div>
  </div>
- <p class="note">The crystal model starts from the stochastic Boolean grain model of Newson, Delon and Galerne, <a href="https://hal.science/hal-01520260/file/Film_grain_synthesis_computer_graphics_forum.pdf">“Realistic film grain rendering”</a>, extended here with photon-counting exposure, three spectral layers, halation, dye clouds and a scanner, and with their Monte Carlo filtering replaced by an exact sum over every crystal. It runs on WebGL 2 using only standard 8-bit render targets, so it works in current Safari, Chrome, Edge and Firefox. Browsers can't decode camera RAW files: for scene-linear input, export a linear 16-bit uncompressed TIFF or a Radiance .hdr from your raw converter. With JPEGs, “highlight recovery” rebuilds some of the clipped brightness that drives halation. Stock names are invented.</p>
+ <p class="note">The crystal model starts from the stochastic Boolean grain model of Newson, Delon and Galerne, <a href="https://hal.science/hal-01520260/file/Film_grain_synthesis_computer_graphics_forum.pdf">“Realistic film grain rendering”</a>, extended here with photon-counting exposure, three spectral layers, halation, dye clouds and a scanner, and with their Monte Carlo filtering replaced by an exact sum over every crystal. It runs on WebGL 2 using only standard 8-bit render targets, so it works in current Safari, Chrome, Edge and Firefox. Browsers can't decode camera RAW files: for scene-linear input, export a linear 16-bit uncompressed TIFF or a Radiance .hdr from your raw converter. With JPEGs, the camera's own tone curve is undone first so highlights regain the brightness that drives the shoulder and halation. Film presets emulate each stock's published character (speed, grain, saturation, colour bias, halation); they are not measured from the real films.</p>
 </div></section>
 
 <script>
@@ -164,13 +164,24 @@ const status=t=>$('status').textContent=t;
 window.addEventListener('error',e=>status('Error: '+e.message));
 
 /* ---------- controls ---------- */
+// Emulations from each stock's published character (speed, grain, saturation, colour bias, halation), not measured data.
+// lw: layer balance (+ warmer, − cooler; −2.5 ≈ tungsten-balanced), lg: green(+)/magenta(−), sat: interlayer saturation, con: print contrast
 const STOCKS={
- portrait:{name:'Portrait 400',rmS:.24,rmF:.52,rs:.3,lamS:6,lamF:.8,qs:1.6,k:4,dye:1.5,ah:.92,base:125,scat:5,mask:.9},
- fine:{name:'Fine 100',rmS:.17,rmF:.36,rs:.28,lamS:8,lamF:.9,qs:1.5,k:4,dye:1.45,ah:.95,base:125,scat:4,mask:.9},
- night:{name:'Night 800T, no anti-halation',rmS:.28,rmF:.62,rs:.32,lamS:5,lamF:.7,qs:1.6,k:4,dye:1.6,ah:0,base:125,scat:6,mask:.8},
- push:{name:'Push 3200',rmS:.33,rmF:.9,rs:.38,lamS:4,lamF:.45,qs:1.8,k:3,dye:1.8,ah:.6,base:125,scat:8,mask:.7}
+ portra160:{g:'Kodak',name:'Kodak Portra 160',rmS:.17,lamS:8,rmF:.38,lamF:2.4,rs:.28,qs:1.75,k:4,dye:1.45,ah:.9,base:125,scat:4,mask:.95,sat:-.12,lw:.3,lg:0,con:1},
+ portra400:{g:'Kodak',name:'Kodak Portra 400',rmS:.22,lamS:7,rmF:.5,lamF:2,rs:.3,qs:1.85,k:4,dye:1.5,ah:.88,base:125,scat:5,mask:.95,sat:-.08,lw:.45,lg:0,con:1},
+ portra800:{g:'Kodak',name:'Kodak Portra 800',rmS:.26,lamS:6,rmF:.62,lamF:1.6,rs:.32,qs:1.85,k:4,dye:1.55,ah:.85,base:125,scat:6,mask:.95,sat:-.02,lw:.6,lg:.1,con:1.02},
+ gold200:{g:'Kodak',name:'Kodak Gold 200',rmS:.2,lamS:7,rmF:.45,lamF:1.8,rs:.3,qs:1.5,k:4,dye:1.5,ah:.85,base:125,scat:5,mask:.85,sat:.16,lw:1,lg:.25,con:1.1},
+ ultramax400:{g:'Kodak',name:'Kodak UltraMax 400',rmS:.24,lamS:6,rmF:.58,lamF:1.5,rs:.32,qs:1.6,k:4,dye:1.55,ah:.85,base:125,scat:6,mask:.85,sat:.2,lw:.8,lg:.15,con:1.1},
+ ektar100:{g:'Kodak',name:'Kodak Ektar 100',rmS:.15,lamS:9,rmF:.34,lamF:2.4,rs:.26,qs:1.35,k:4,dye:1.4,ah:.92,base:125,scat:4,mask:.95,sat:.38,lw:.15,lg:-.1,con:1.22},
+ trix400:{g:'Black and white',name:'Kodak Tri-X 400',bw:1,rmS:.25,lamS:7,rmF:.6,lamF:1.5,rs:.36,qs:1.5,k:4,dye:1.6,ah:.8,base:125,scat:7,mask:0,sat:0,lw:0,lg:0,con:1.22},
+ fuji400h:{g:'Fujifilm',name:'Fujifilm Pro 400H',rmS:.22,lamS:7,rmF:.5,lamF:1.8,rs:.3,qs:1.9,k:4,dye:1.5,ah:.9,base:125,scat:5,mask:.9,sat:-.15,lw:-.4,lg:.45,con:.95},
+ superia400:{g:'Fujifilm',name:'Fujifilm Superia 400',rmS:.24,lamS:6,rmF:.56,lamF:1.6,rs:.32,qs:1.6,k:4,dye:1.55,ah:.85,base:125,scat:6,mask:.85,sat:.12,lw:-.3,lg:.6,con:1.08},
+ c200:{g:'Fujifilm',name:'Fujifilm C200',rmS:.21,lamS:7,rmF:.47,lamF:1.6,rs:.31,qs:1.5,k:4,dye:1.5,ah:.82,base:125,scat:6,mask:.85,sat:.06,lw:-.2,lg:.5,con:1.08},
+ cine800t:{g:'CineStill',name:'CineStill 800T (no anti-halation)',rmS:.27,lamS:6,rmF:.64,lamF:1.6,rs:.32,qs:1.7,k:4,dye:1.6,ah:0,base:130,scat:6,mask:.8,sat:.05,lw:-2.5,lg:0,con:1.05},
+ cine50d:{g:'CineStill',name:'CineStill 50D (no anti-halation)',rmS:.16,lamS:9,rmF:.36,lamF:2.4,rs:.27,qs:1.5,k:4,dye:1.45,ah:0,base:130,scat:4,mask:.9,sat:.1,lw:0,lg:0,con:1.08},
+ hp5:{g:'Black and white',name:'Ilford HP5 Plus 400',bw:1,rmS:.26,lamS:7,rmF:.62,lamF:1.6,rs:.34,qs:1.8,k:4,dye:1.6,ah:.8,base:125,scat:7,mask:0,sat:0,lw:0,lg:0,con:1.08}
 };
-const P0=STOCKS.portrait;
+const P0=STOCKS.portra400;
 const evf=v=>{const r=Math.round(v*10)/10;return (r>0?'+':r<0?'−':'')+Math.abs(r).toFixed(1)+' EV'};
 const CTL={
  filmCtl:[
@@ -178,7 +189,7 @@ const CTL={
   ['rmS','Slow crystal radius',.1,.45,.01,P0.rmS,v=>v.toFixed(2)+' µm'],
   ['lamS','Slow crystals per µm²',1,10,.1,P0.lamS,v=>v.toFixed(1)],
   ['rmF','Fast crystal radius',.3,1.2,.01,P0.rmF,v=>v.toFixed(2)+' µm'],
-  ['lamF','Fast crystals per µm²',.1,2,.05,P0.lamF,v=>v.toFixed(2)],
+  ['lamF','Fast crystals per µm²',.1,3,.05,P0.lamF,v=>v.toFixed(2)],
   ['rs','Size spread (log σ)',.1,.6,.01,P0.rs,v=>v.toFixed(2)],
   ['k','Photons for a latent image',1,8,1,P0.k,v=>v.toFixed(0)],
   ['qs','Crystal sensitivity spread',0,2.2,.05,P0.qs,v=>v.toFixed(2)],
@@ -187,17 +198,21 @@ const CTL={
   ['base','Film base thickness',60,220,5,P0.base,v=>v+' µm'],
   ['scat','Light scatter in emulsion',0,20,.5,P0.scat,v=>v+' µm'],
   ['mask','Coupler masking',0,1,.05,P0.mask,v=>Math.round(v*100)+'%'],
-  ['hl','Highlight recovery (JPEG)',0,1,.05,.5,v=>Math.round(v*100)+'%']],
+  ['sat','Interlayer saturation',-.5,.6,.02,P0.sat,v=>(v>0?'+':'')+v.toFixed(2)],
+  ['lw','Layer balance (warm / cool)',-3,1.5,.05,P0.lw,v=>v===0?'neutral':v>0?'warmer '+v.toFixed(2):v<-2?'tungsten '+v.toFixed(2):'cooler '+(-v).toFixed(2)],
+  ['lg','Layer balance (green / magenta)',-1,1,.05,P0.lg,v=>v===0?'neutral':v>0?'greener '+v.toFixed(2):'more magenta '+(-v).toFixed(2)],
+  ['fid','Colour accuracy correction',0,1,.05,1,v=>Math.round(v*100)+'%'],
+  ['hl','Undo camera tone curve (JPEG)',0,1,.05,1,v=>Math.round(v*100)+'%']],
  scanCtl:[['aper','Scanner lens blur',0,1.5,.05,.45,v=>v.toFixed(2)+' px']],
  printCtl:[
-  ['con','Print contrast',.7,1.8,.05,1.1,v=>v.toFixed(2)],
+  ['con','Print contrast',.7,1.8,.02,P0.con,v=>v.toFixed(2)],
   ['bri','Print brightness',-2,2,.1,0,v=>evf(v)],
   ['warm','Colour balance',-1,1,.05,0,v=>v===0?'neutral':v>0?'warmer '+v.toFixed(2):'cooler '+(-v).toFixed(2)]]
 };
 const fmt={};
 for(const g in CTL)$(g).innerHTML=CTL[g].map(([id,l,mn,mx,st,v])=>`<div class="ctl"><label for="${id}">${l}</label><output id="${id}o"></output><input type="range" id="${id}" min="${mn}" max="${mx}" step="${st}" value="${v}"></div>`).join('');
 for(const g in CTL)for(const c of CTL[g])fmt[c[0]]=c[6];
-$('stock').innerHTML=Object.entries(STOCKS).map(([k,s])=>`<option value="${k}">${s.name}</option>`).join('');
+$('stock').innerHTML=[...new Set(Object.values(STOCKS).map(s=>s.g))].map(g=>`<optgroup label="${g}">`+Object.entries(STOCKS).filter(([,s])=>s.g===g).map(([k,s])=>`<option value="${k}">${s.name}</option>`).join('')+'</optgroup>').join('');$('stock').value='portra400';
 const val=id=>+$(id).value;
 const showOut=id=>{const o=$(id+'o');if(o)o.textContent=fmt[id](val(id))};
 Object.keys(fmt).forEach(showOut);
@@ -260,7 +275,7 @@ function run(P,T,o){gl.bindFramebuffer(gl.FRAMEBUFFER,T?T.fb:null);gl.viewport(0
 /* Crystals: shared by the exact scan and the microscope so both see the same grains */
 const CRYSTAL=single=>`uniform sampler2D uE;uniform vec2 uFrame,uOrigin;uniform float uUmPx,uGain,uFog,uDye,uQs;uniform int uK;
 uniform float uLam[2],uRm[2],uRs[2],uRmax[2],uCell[2];uniform vec3 uD0,uBase;uniform mat3 uM;uniform uint uSeed;
-uniform highp sampler2D uLut;uniform float uL0,uLs,uLg;
+uniform highp sampler2D uLut;uniform float uL0,uLs,uLg,uYe;
 ${single?'layout(location=0) out vec4 o0;uniform int uPart;':'layout(location=0) out vec4 o0;layout(location=1) out vec4 o1;'}
 uint pcg(uint v){uint s=v*747796405u+2891336453u;uint w=((s>>((s>>28u)+4u))^s)*277803737u;return (w>>22u)^w;}
 float u01(uint h){return float(h>>8)*(1./16777216.);}
@@ -307,7 +322,7 @@ const POINT_MAIN=`void main(){
    vec3 E=log(max(textureLod(uE,(lo+.5*cs)/uFrame,0.).rgb,vec3(1e-12)))+uLg;uint cb=cellSeed(c,sub);
    for(int L=0;L<3;L++){uint cl=pcg(cb^uint(L+1)*374761393u);int n=count(cl,m,Lm);
     for(int i=0;i<64;i++){if(i>=n)break;uint g1=gHash(cl,i);vec2 dv=x-(lo+gPos(g1)*cs);float d2=dot(dv,dv);if(d2>reach2)continue;
-     int zi;if(!developed(g1,sub,E[L],zi))continue;vec4 b=texelFetch(uLut,ivec2(zi,1),0);float r=sub==0?b.z:b.w,R2=uDye*uDye*r*r;if(d2<R2)D[L]+=uD0[L]*r*sqrt(1.-d2/R2);}}}}
+     int zi;if(!developed(g1,sub,E[L],zi))continue;vec4 b=texelFetch(uLut,ivec2(zi,1),0);float r=sub==0?b.z:b.w,R2=uDye*uDye*r*r;if(d2<R2)D[L]+=uD0[L]*pow(r,uYe-2.)*sqrt(1.-d2/R2);}}}}
  emit(D);}`;
 const PROGS={},MAINS={scan:SCAN_MAIN,point:POINT_MAIN};
 const progC=k=>{const key=k+(MRT?'m':'s');return PROGS[key]||(PROGS[key]=prog(CRYSTAL(!MRT)+MAINS[k]))};
@@ -334,7 +349,7 @@ if(GPU){try{initGPU()}catch(e){GPU=false;console.warn('GPU path unavailable',e)}
 const WL=[];for(let l=380;l<=730;l+=5)WL.push(l);
 const gs=(l,m,w)=>Math.exp(-.5*((l-m)/w)**2),sg=x=>1/(1+Math.exp(-x));
 function basis(l){const r=sg((l-595)/14),b=sg((490-l)/14);return [r,Math.max(0,1-r-b),b]}
-function spectral(mask){
+function spectral(mask,bw){
  // emulsion absorbances, top to bottom: blue layer, yellow filter, green layer, red layer, then the base
  const aB=l=>1.3*gs(l,445,26),aY=l=>3*sg((500-l)/7),aG=l=>2.4*gs(l,550,28),aR=l=>1.2*gs(l,648,26);
  const dir=[[0,0,0],[0,0,0],[0,0,0]],hal=[[0,0,0],[0,0,0],[0,0,0]],white=[0,0,0];
@@ -354,11 +369,15 @@ function spectral(mask){
  const base=[0,0,0];
  for(let c=0;c<3;c++)for(let d=0;d<3;d++)if(c!==d){base[c]+=mask*M[c][d]*1.6;M[c][d]*=1-mask}
  for(let c=0;c<3;c++)base[c]+=.12;
+ if(bw){ // panchromatic silver: every layer sees the whole spectrum and its silver is neutral in all scanner channels
+  const pan=[0,0,0];for(let L=0;L<3;L++)for(let c=0;c<3;c++)pan[c]+=dir[L][c]/3;
+  const hp=[0,0,0];for(let L=0;L<3;L++)for(let c=0;c<3;c++)hp[c]+=hal[L][c]/3;
+  return {dir:[pan,pan,pan],hal:[hp,hp,hp],M:[[1/3,1/3,1/3],[1/3,1/3,1/3],[1/3,1/3,1/3]],base:[.25,.25,.25],bw:1}}
  return {dir,hal,M,base}}
 const colMajor=R=>[R[0][0],R[1][0],R[2][0],R[0][1],R[1][1],R[2][1],R[0][2],R[1][2],R[2][2]];
 
 /* ---------- image input (CPU, scene-linear RGB) ---------- */
-let src=null,lin=null,autoStock=false;
+let src=null,lin=null,autoStock=false,curStock='portra400';
 const s2l=v=>v<=.04045?v/12.92:((v+.055)/1.055)**2.4;
 function prepare(){
  const isLin=$('enc').value==='lin',MAX=2400;
@@ -395,8 +414,8 @@ async function loadFile(f){
   if(nm.endsWith('.hdr'))src=parseHDR(buf);
   else if(/\.tiff?$/.test(nm))src=parseTIFF(buf);
   else{const bm=await createImageBitmap(new Blob([buf]));const c=document.createElement('canvas');c.width=bm.width;c.height=bm.height;c.getContext('2d').drawImage(bm,0,0);src={w:c.width,h:c.height,data:fromCanvas(c),enc:'srgb'}}
-  $('enc').value=src.enc;if(autoStock){$('stock').value='portrait';applyStock(false);autoStock=false}
-  $('hl').value=src.enc==='lin'?0:.5;showOut('hl');prepare();develop();
+  $('enc').value=src.enc;if(autoStock){$('stock').value='portra400';applyStock(false);autoStock=false}
+  $('hl').value=src.enc==='lin'?0:1;showOut('hl');prepare();develop();
  }catch(e){status('Could not read that file: '+e.message)}}
 
 /* procedural night scene, scene-linear with very bright lights */
@@ -428,7 +447,7 @@ function sampleScene(){
  const T=new Float32Array(256).map((_,i)=>s2l(i/255)),q=v=>T[Math.round(v*255)];
  for(let i=0;i<out.length;i+=4){for(let c=0;c<3;c++)out[i+c]=q(fb[i+c])+4*q(f1[i+c])+18*q(f2[i+c])+150*q(f3[i+c]);out[i+3]=1}
  src={w:W,h:H,data:out,enc:'lin'};$('enc').value='lin';$('hl').value=0;showOut('hl');
- $('stock').value='night';applyStock(false);autoStock=true;prepare();develop();}
+ $('stock').value='cine800t';applyStock(false);autoStock=true;prepare();develop();}
 
 /* ---------- exposure on the CPU: layers, scatter, halation ---------- */
 function blur3(a,w,h,sig){
@@ -485,20 +504,29 @@ function halation(src,w,h,p){
 let E=null,Edata=null;
 function expose(p){
  const {w,h,data}=lin,g=2**p.ev,N=w*h,Md=S.dir,Mh=S.hal,d=new Float32Array(N*3),s=new Float32Array(N*3);
+ // a camera JPEG has been through a tone curve that rolls highlights off. Model it as d = a·s/(1+b·s) with 18% grey fixed and
+ // white at s = 1/(a−b), and invert it on luminance so hues are kept: highlights get back the energy that drives the shoulder and halation
+ const A=1+.25/Math.max(p.hl,1e-3),tb=1/(A-.18),ta0=A*tb,ta=ta0,C=p.C||[1,0,0,0,1,0,0,0,1];
  for(let i=0;i<N;i++){let r=data[i*3]*g,gg=data[i*3+1]*g,b=data[i*3+2]*g;
-  if(p.hl>0){const m=Math.max(data[i*3],data[i*3+1],data[i*3+2]),t=Math.min(1,Math.max(0,(m-.9)/.1)),sm=t*t*(3-2*t);const k=2**(p.hl*6*sm*sm);r*=k;gg*=k;b*=k}
+  if(p.hl>0){const L=.2126*data[i*3]+.7152*data[i*3+1]+.0722*data[i*3+2];if(L>1e-6){const k=Math.min(64,1/(ta-tb*Math.min(L,1)));r*=k;gg*=k;b*=k}}
+  {const R=C[0]*r+C[1]*gg+C[2]*b,G=C[3]*r+C[4]*gg+C[5]*b,B=C[6]*r+C[7]*gg+C[8]*b;r=R>0?R:0;gg=G>0?G:0;b=B>0?B:0}
   for(let L=0;L<3;L++){d[i*3+L]=Md[L][0]*r+Md[L][1]*gg+Md[L][2]*b;s[i*3+L]=Mh[L][0]*r+Mh[L][1]*gg+Mh[L][2]*b}}
  const sc=blur3(d,w,h,p.scat/p.umIn);
  const out=new Float32Array(N*3);
  if(p.Rh>1e-4){const H=halation(s,w,h,p);
   for(let y=0;y<h;y++)for(let x=0;x<w;x++){const i=(y*w+x)*3;for(let c=0;c<3;c++)out[i+c]=sc[i+c]+H(x,y,c)}}
  else out.set(sc);
+ // film character: interlayer (DIR) saturation in log exposure, and per-layer speed balance
+ const sat=S.bw?0:p.sat,off=S.bw?[0,0,0]:[p.lw*.12+p.lg*-.03,p.lg*.1,-p.lw*.18+p.lg*-.03];
+ if(sat||off[0]||off[1]||off[2]){const o2=off.map(v=>Math.LN2*v);
+  for(let i=0;i<N;i++){const a=Math.log(out[i*3]+1e-9),b=Math.log(out[i*3+1]+1e-9),c=Math.log(out[i*3+2]+1e-9),m=(a+b+c)/3;
+   out[i*3]=Math.exp(m+(1+sat)*(a-m)+o2[0]);out[i*3+1]=Math.exp(m+(1+sat)*(b-m)+o2[1]);out[i*3+2]=Math.exp(m+(1+sat)*(c-m)+o2[2])}}
  for(let i=0;i<out.length;i++)out[i]=Math.min(60000,out[i]);
  Edata=out;if(GPU){if(E)gl.deleteTexture(E);E=floatTex(w,h,out,gl.LINEAR)}}
 
 /* ---------- develop ---------- */
 let gen=0,scan=null,calib=null,P=null,S=null,mode=0,micro=null,microOut=null,lastClick=null;
-const GAIN=50; // photons per µm² of crystal area at unit exposure
+const GAIN=160,YE=1.5; // photons per µm² at unit exposure; dye yield per developed crystal ∝ r^YE (coupler-limited) // photons per µm² of crystal area at unit exposure
 function erfinv(x){const a=.147,l=Math.log(1-x*x),t=2/(Math.PI*a)+l/2;return Math.sign(x)*Math.sqrt(Math.sqrt(t*t-l/a)-t)}
 function params(){
  const p={};for(const g in CTL)for(const c of CTL[g])p[c[0]]=val(c[0]);
@@ -509,14 +537,14 @@ function params(){
  p.umOut=p.fw/p.outW;p.umIn=p.fw/lin.w;
  const rmax=[p.rmS*Math.exp(2.5*p.rs),p.rmF*Math.exp(2.5*p.rs)];
  p.u={uLam:[p.lamS,p.lamF],uRm:[p.rmS,p.rmF],uRs:[p.rs,p.rs],uRmax:rmax,uCell:rmax.map(r=>Math.max(.25,r*p.dye))};
- let m=0;for(let s=0;s<2;s++){let e3=0;const N=64;for(let i=0;i<N;i++){const z=Math.SQRT2*erfinv(2*(i+.5)/N-1);e3+=Math.min(p.u.uRm[s]*Math.exp(p.rs*z),rmax[s])**3}m+=p.u.uLam[s]*(2/3)*Math.PI*p.dye**2*e3/N}
- p.d0=1.75/m;p.Rh=baseReflect(p.ah);
+ let m=0;for(let s=0;s<2;s++){let e3=0;const N=64;for(let i=0;i<N;i++){const z=Math.SQRT2*erfinv(2*(i+.5)/N-1);e3+=Math.min(p.u.uRm[s]*Math.exp(p.rs*z),rmax[s])**YE}m+=p.u.uLam[s]*(2/3)*Math.PI*p.dye**2*e3/N}
+ p.d0=1.75/m;p.Rh=baseReflect(p.ah);p.C=null;
  return p}
 let lutTex=null,LUT=null;
 function buildLut(p){LUT=tables(cpuCfg(p));const d=new Float32Array(4096*2*4);
  for(let j=0;j<4096;j++){d.set([LUT.r3[0][j],LUT.lr2[0][j],LUT.r3[1][j],LUT.lr2[1][j]],j*4);d.set([LUT.lq[j],LUT.pd[j],LUT.r[0][j],LUT.r[1][j]],(4096+j)*4)}
  if(lutTex)gl.deleteTexture(lutTex);lutTex=mkTex(4096,2,gl.RGBA32F,gl.RGBA,gl.FLOAT,d,gl.NEAREST)}
-function crystalU(p,extra){return Object.assign({uLut:lutTex,uL0:LUT.L0,uLs:LUT.ls,uLg:Math.log(GAIN),uQs:p.qs,uGain:GAIN,uFog:.004,uDye:p.dye,uK:p.k,uD0:[p.d0,p.d0,p.d0*1.05],uM:colMajor(S.M),uBase:S.base,uSeed:1234},p.u,extra)}
+function crystalU(p,extra){return Object.assign({uLut:lutTex,uYe:YE,uL0:LUT.L0,uLs:LUT.ls,uLg:Math.log(GAIN),uQs:p.qs,uGain:GAIN,uFog:.004,uDye:p.dye,uK:p.k,uD0:[p.d0,p.d0,p.d0*1.05],uM:colMajor(S.M),uBase:S.base,uSeed:1234},p.u,extra)}
 const decode=(h,l)=>(h*256+l)*4.5/65535;
 function calibrate(p){
  if(!GPU)return calibFrom(wedgeCPU(p));
@@ -533,12 +561,39 @@ function calibrate(p){
  for(let i=0;i<N;i++){const s=[0,0,0];let n=0;for(let y=1;y<PX-1;y++)for(let x=i*PX+1;x<(i+1)*PX-1;x++){const o=(y*N*PX+x)*4;for(let c=0;c<3;c++)s[c]+=10**-decode(A[o+c],B[o+c]);n++}
   for(let c=0;c<3;c++)D[c].push(-Math.log10(s[c]/n))}
  calibFrom(D)}
+const CHECKER=['#735244','#c29682','#627a9d','#576c43','#8580b1','#67bdaa','#d67e2c','#505ba6','#c15a63','#5e3c6c','#9dbc40','#e0a32e','#383d96','#469449','#af363c','#e7c71f','#bb5695','#0885a1','#f3f3f2','#c8c8c8','#a0a0a0','#7a7a79','#555555','#343434']
+ .map(h=>[1,3,5].map(i=>s2l(parseInt(h.substr(i,2),16)/255)));
+function inv3(m){const [a,b,c,d,e,f,g,h,i]=m,A=e*i-f*h,B=-(d*i-f*g),Cc=d*h-e*g,det=a*A+b*B+c*Cc;return [A/det,-(b*i-c*h)/det,(b*f-c*e)/det,B/det,(a*i-c*g)/det,-(a*f-c*d)/det,Cc/det,-(a*h-b*g)/det,(a*e-b*d)/det]}
+// expected print colour of a uniform patch: wedge-measured layer curves, dye crosstalk, scanner and paper; no grain needed
+function meanFieldPrint(p,rgb,C,pp,dyeT,hsum){
+ const x=[0,1,2].map(c=>Math.max(1e-6,C[c*3]*rgb[0]+C[c*3+1]*rgb[1]+C[c*3+2]*rgb[2])),d=[0,0,0];
+ for(let L=0;L<3;L++){const E=S.dir[L][0]*x[0]+S.dir[L][1]*x[1]+S.dir[L][2]*x[2],st=Math.log2(E*(1+p.Rh*hsum[L])/.18)+8,i=Math.min(15,Math.max(0,Math.floor(st))),t=Math.min(1,Math.max(0,st-i));d[L]=dyeT[L][i]*(1-t)+dyeT[L][i+1]*t}
+ const ls=Math.log(pp.sm/(1-pp.sm)),out=[0,0,0];
+ for(let c=0;c<3;c++){const Ds=S.M[c][0]*d[0]+S.M[c][1]*d[1]+S.M[c][2]*d[2]+S.base[c],xx=calib.mid[c]-Ds+pp.bias[c],tt=Math.min(1,Math.max(0,(xx+.08)/.16)),k=pp.kh[c]+(pp.kl[c]-pp.kh[c])*tt*tt*(3-2*tt);
+  out[c]=10**-(2.2/(1+Math.exp(-(ls+k*xx))))}
+ return out}
+function fitColour(p){
+ p.C=null;if(S.bw||p.fid<=0)return;
+ const Mi=inv3(S.M.flat()),dyeT=[[],[],[]],hsum=S.hal.map(r=>r[0]+r[1]+r[2]),pp=printParams();
+ for(let i=0;i<17;i++){const v=[0,1,2].map(c=>calib.D[c][i]-S.base[c]);for(let L=0;L<3;L++)dyeT[L].push(Mi[L*3]*v[0]+Mi[L*3+1]*v[1]+Mi[L*3+2]*v[2])}
+ const pts=[];for(const c of CHECKER)for(const k of [1,.35])pts.push(c.map(v=>v*k));
+ const norm=C=>{const o=C.slice();for(let i=0;i<3;i++){const t=o[i*3]+o[i*3+1]+o[i*3+2];for(let j=0;j<3;j++)o[i*3+j]/=t}return o};
+ const res=C0=>{const C=norm(C0),r=[];for(const q of pts){const o=meanFieldPrint(p,q,C,pp,dyeT,hsum),lo=o.map(v=>Math.log(Math.max(v,1e-6))),li=q.map(v=>Math.log(Math.max(v,1e-6))),mo=(lo[0]+lo[1]+lo[2])/3,mi=(li[0]+li[1]+li[2])/3;for(let c=0;c<3;c++)r.push(lo[c]-mo-(li[c]-mi))}
+  const I=[1,0,0,0,1,0,0,0,1];for(let j=0;j<9;j++)r.push(.15*(C[j]-I[j]));return r};
+ let C=[1,0,0,0,1,0,0,0,1],r=res(C),e=r.reduce((a,v)=>a+v*v,0);const e0=e;
+ let mu=1e-2;
+ for(let it=0;it<40;it++){const J=[];for(let j=0;j<9;j++){const C2=C.slice();C2[j]+=1e-3;const r2=res(C2);J.push(r2.map((v,k)=>(v-r[k])/1e-3))}
+  const A=[...Array(9)].map((_,a)=>[...Array(9)].map((_,b)=>{let s=0;for(let k=0;k<r.length;k++)s+=J[a][k]*J[b][k];return s}));for(let a=0;a<9;a++)A[a][a]*=1+mu,A[a][a]+=1e-6,g=[...Array(9)].map((_,a)=>{let s=0;for(let k=0;k<r.length;k++)s-=J[a][k]*r[k];return s});
+  for(let a=0;a<9;a++){let m=a;for(let b=a+1;b<9;b++)if(Math.abs(A[b][a])>Math.abs(A[m][a]))m=b;[A[a],A[m]]=[A[m],A[a]];[g[a],g[m]]=[g[m],g[a]];for(let b=a+1;b<9;b++){const f=A[b][a]/A[a][a];for(let c=a;c<9;c++)A[b][c]-=f*A[a][c];g[b]-=f*g[a]}}
+  const dx=Array(9).fill(0);for(let a=8;a>=0;a--){let s=g[a];for(let c=a+1;c<9;c++)s-=A[a][c]*dx[c];dx[a]=s/A[a][a]}
+  const Cn=C.map((v,j)=>v+dx[j]),rn=res(Cn),en=rn.reduce((a,v)=>a+v*v,0);if(!(en<e)){mu*=4;if(mu>1e6)break;continue}mu=Math.max(1e-6,mu/3);C=Cn;r=rn;e=en}
+ C=norm(C);const I=[1,0,0,0,1,0,0,0,1];p.C=C.map((v,j)=>I[j]+p.fid*(v-I[j]));p.colourFit=[e0,e];/* fitted */}
 function calibFrom(D){const stops=[...Array(17)].map((_,i)=>i-8);
- const mid=D.map(d=>d[8]),lo=D.map(d=>d[0]),gam=D.map(d=>{let a=0;for(let j=-2;j<=2;j++)a+=j*d[8+j];return Math.max(.05,a/(10*Math.log10(2)))});
- calib={stops,D,mid,lo,gam,loT:lo.map(v=>10**-v)};drawCurve()}
+ const mid=D.map(d=>d[8]),lo=D.map(d=>d[0]),gam=D.map(d=>{let a=0;for(let j=-2;j<=2;j++)a+=j*d[8+j];return Math.max(.05,a/(10*Math.log10(2)))}),gamH=D.map(d=>{let a=0;for(let j=0;j<4;j++)a+=(j-1.5)*d[8+j];return Math.max(.05,a/(5*Math.log10(2)))});
+ calib={stops,D,mid,lo,gam,gamH,loT:lo.map(v=>10**-v)};drawCurve()}
 function printParams(){
- const con=val('con'),bri=val('bri'),w=val('warm'),L=2.2,sm=(.745-.06)/L,lg=x=>Math.log(x/(1-x)),kh=[],kl=[];
- for(let c=0;c<3;c++){kh[c]=(con/calib.gam[c])/(L*sm*(1-sm));kl[c]=Math.max(kh[c],(lg(.8)-lg(sm))/Math.max(.05,calib.mid[c]-calib.lo[c]))}
+ const con=val('con'),bri=val('bri'),w=val('warm'),L=2.2,sm=.745/L,lg=x=>Math.log(x/(1-x)),kh=[],kl=[];
+ for(let c=0;c<3;c++){kh[c]=(con/calib.gamH[c])/(L*sm*(1-sm));kl[c]=Math.max(kh[c],(lg(.8)-lg(sm))/Math.max(.05,calib.mid[c]-calib.lo[c]))}
  return {kh,kl,sm,bias:[-bri*.30103-w*.06,-bri*.30103,-bri*.30103+w*.06]}}
 function display(target){
  if(!calib)return;
@@ -556,9 +611,9 @@ function stats(p){const n=p.fw*p.fh*(p.lamS+p.lamF)*3;
  $('dpi').textContent=`${Math.round(25400/p.umOut)} dpi · ${p.umOut.toFixed(1)} µm of film per pixel. Real film scanners run 2,000–4,000 dpi; grain shows more at higher resolutions.`}
 async function develop(){
  if(!lin)return;const my=++gen;rendering=true;const t0=performance.now();
- S=spectral(val('mask'));P=params();stats(P);$('progBar').style.width='0%';
+ S=spectral(val('mask'),STOCKS[curStock]&&STOCKS[curStock].bw);P=params();stats(P);$('progBar').style.width='0%';
  status('Exposing the emulsion: spectral layers, scatter and halation…');await wait();if(my!==gen)return;
- try{expose(P);if(GPU)buildLut(P);calibrate(P);
+ try{if(GPU)buildLut(P);calibrate(P);fitColour(P);expose(P);
   if(GPU&&(!scan||scan.w!==P.outW||scan.h!==P.outH)){delScan(scan);scan=mkScan(P.outW,P.outH);cv.width=P.outW;cv.height=P.outH}}
  catch(e){if(GPU){console.warn(e);GPU=false;cpuWhy='the GPU path failed: '+e.message;swapCanvas();return develop()}status('Rendering failed: '+e.message);return}
  if(!GPU)return developCPU(my,t0);
@@ -604,7 +659,7 @@ function ninv(p){const a=[-39.69683028665376,220.9460984245205,-275.928510446968
 // lookup tables: crystal size and sensitivity quantiles, and P(at least k photons) against log mean photon count
 function tables(c){const NZ=4096,NL=4096,L0=-16,L1=10,t={NL,L0,ls:NL/(L1-L0),r3:[],lr2:[],r:[],lq:new Float32Array(NZ),pd:new Float32Array(NL)};
  for(let s=0;s<2;s++){const r3=new Float32Array(NZ),lr2=new Float32Array(NZ),rr=new Float32Array(NZ);
-  for(let j=0;j<NZ;j++){const r=Math.min(c.rm[s]*Math.exp(c.rs*ninv((j+.5)/NZ)),c.rmax[s]);rr[j]=r;r3[j]=r*r*r;lr2[j]=2*Math.log(r)}
+  for(let j=0;j<NZ;j++){const r=Math.min(c.rm[s]*Math.exp(c.rs*ninv((j+.5)/NZ)),c.rmax[s]);rr[j]=r;r3[j]=r**c.ye;lr2[j]=2*Math.log(r)}
   t.r3.push(r3);t.lr2.push(lr2);t.r.push(rr)}
  for(let j=0;j<NZ;j++)t.lq[j]=c.qs*ninv((j+.5)/NZ)-.5*c.qs*c.qs;
  for(let i=0;i<NL;i++){const mu=Math.exp(L0+(i+.5)/t.ls);let term=Math.exp(-mu),s=term;for(let j=1;j<c.k;j++){term*=mu/j;s+=term}t.pd[i]=c.fog+(1-c.fog)*(1-s)}
@@ -652,8 +707,8 @@ function pointD(c,t,ex,ew,eh,x,y,o){o[0]=o[1]=o[2]=0;const E=[0,0,0];
      const g2=pcg(g1),g3=pcg(g2),zi=g2>>>20;
      let k=((le+lr2[zi]+t.lq[(g2>>>8)&4095]-t.L0)*t.ls)|0;k=k<0?0:k>t.NL-1?t.NL-1:k;
      if((g3>>>8)/16777216>=t.pd[k])continue;
-     const r=rr[zi],R2=c.dye*c.dye*r*r;if(d2<R2)o[L]+=c.d0[L]*r*Math.sqrt(1-d2/R2)}}}}}
-function cpuCfg(p,um){um=um||p.umOut;return {outW:p.outW,umOut:um,umIn:p.umIn,fw:p.fw,fh:p.fh,lam:[p.lamS,p.lamF],cell:p.u.uCell,rm:[p.rmS,p.rmF],rs:p.rs,rmax:p.u.uRmax,qs:p.qs,k:p.k,fog:.004,lg:Math.log(GAIN),seed:1234,dye:p.dye,
+     const r=rr[zi],R2=c.dye*c.dye*r*r;if(d2<R2)o[L]+=c.d0[L]*r**(c.ye-2)*Math.sqrt(1-d2/R2)}}}}}
+function cpuCfg(p,um){um=um||p.umOut;return {outW:p.outW,umOut:um,umIn:p.umIn,fw:p.fw,fh:p.fh,lam:[p.lamS,p.lamF],cell:p.u.uCell,rm:[p.rmS,p.rmF],rs:p.rs,rmax:p.u.uRmax,qs:p.qs,k:p.k,fog:.004,lg:Math.log(GAIN),seed:1234,dye:p.dye,ye:YE,
  d0:[p.d0,p.d0,p.d0*1.05],vol:[p.d0,p.d0,p.d0*1.05].map(d=>d*2.0943951*p.dye**2/um**2),M:S.M.flat(),base:S.base}}
 function wedgeCPU(p){
  const N=17,PX=6,um=24,W=N*PX,hsum=S.hal.map(r=>r[0]+r[1]+r[2]),ex=new Float32Array(W*PX*3);
@@ -763,7 +818,7 @@ const isPrint=id=>CTL.printCtl.some(c=>c[0]===id)||id==='aper';
 document.querySelectorAll('input[type=range]').forEach(el=>el.addEventListener('input',()=>{showOut(el.id);if(isPrint(el.id)){display();drawCompare();commitLater()}else later()}));
 ['format','res'].forEach(id=>$(id).addEventListener('change',develop));
 $('enc').addEventListener('change',()=>{if(src){prepare();develop()}});
-function applyStock(go){const s=STOCKS[$('stock').value];for(const k in s)if($(k)){$(k).value=s[k];showOut(k)}if(go)develop()}
+function applyStock(go){curStock=$('stock').value;const s=STOCKS[curStock];for(const k in s)if($(k)){$(k).value=s[k];showOut(k)}if(go)develop()}
 $('stock').addEventListener('change',()=>{autoStock=false;applyStock(true)});
 document.querySelectorAll('[data-mode]').forEach(b=>b.addEventListener('click',()=>{mode=+b.dataset.mode;document.querySelectorAll('[data-mode]').forEach(x=>x.setAttribute('aria-pressed',x===b));display()}));
 $('zoomBtn').addEventListener('click',()=>{const z=$('view').classList.toggle('zoom');$('zoomBtn').setAttribute('aria-pressed',z)});
